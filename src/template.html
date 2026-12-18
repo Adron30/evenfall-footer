@@ -1,0 +1,537 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Evenfall — footer prototype</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,300;6..72,400&family=Figtree:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --ink: #fbf7ff;
+    --ink-muted: rgba(251, 247, 255, .76);
+    --rule: rgba(251, 247, 255, .28);
+    --page: #ebe9f1;
+    --page-ink: #1f1b33;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { background: #0a0a22; }
+  body { font-family: Figtree, system-ui, sans-serif; color: var(--ink); -webkit-font-smoothing: antialiased; }
+
+  /* contenido falso de la página, solo para tener algo encima del footer */
+  .page-body {
+    min-height: 110vh; background: var(--page); color: var(--page-ink);
+    display: grid; align-content: end; padding: 0 clamp(24px, 4.6vw, 72px) 56px;
+  }
+  .page-body p { max-width: 34ch; font-family: Newsreader, serif; font-size: clamp(26px, 3vw, 40px); font-weight: 300; line-height: 1.15; }
+  .page-body small { display: block; margin-top: 18px; font-size: 13px; opacity: .55; }
+  body.footer-only .page-body { display: none; }
+
+  .footer { position: relative; height: max(100svh, 680px); overflow: hidden; isolation: isolate; background: #2a2160; }
+  .scene, .scene-life { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .scene { z-index: -2; }
+  .scene-life { z-index: -1; pointer-events: none; }
+  .footer::before {
+    content: ""; position: absolute; inset: 0 0 auto; height: 55%; z-index: -1; pointer-events: none;
+    background: linear-gradient(rgba(10, 8, 40, .38), rgba(10, 8, 40, 0));
+  }
+
+  .footer-content {
+    display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 48px;
+    padding: clamp(28px, 4.2vw, 56px) clamp(24px, 4.6vw, 72px);
+    text-shadow: 0 1px 18px rgba(20, 10, 60, .3);
+  }
+
+  .brand { display: inline-flex; align-items: center; gap: 12px; font-family: Newsreader, serif; font-size: 22px; color: var(--ink); text-decoration: none; }
+  .brand svg { width: 26px; height: 26px; }
+
+  .headline {
+    font-family: Newsreader, serif; font-weight: 300; font-size: clamp(42px, 4.7vw, 78px);
+    line-height: 1.03; letter-spacing: -.012em; margin-top: clamp(32px, 6vh, 64px); text-wrap: balance;
+  }
+  .next-open { margin-top: 30px; font-size: 15px; color: var(--ink-muted); }
+  .next-open a, .footer-links a {
+    color: var(--ink); text-decoration: none;
+    background: linear-gradient(currentColor, currentColor) 0 100% / 100% 1px no-repeat;
+    padding-bottom: 2px; transition: background-size .35s ease;
+  }
+  .next-open a:hover { background-size: 0 1px; background-position: 100% 100%; }
+
+  .schedule { list-style: none; border-top: 1px solid var(--rule); }
+  .schedule li {
+    display: grid; grid-template-columns: 1.35fr 1.4fr auto; align-items: baseline;
+    padding: 15px 0; border-bottom: 1px solid var(--rule); font-size: 15px; position: relative;
+  }
+  .schedule li::after {
+    content: ""; position: absolute; left: 0; bottom: -1px; height: 1px; width: 100%;
+    background: var(--ink); transform: scaleX(0); transform-origin: left; transition: transform .5s cubic-bezier(.2, .7, .2, 1);
+  }
+  .schedule li:hover::after { transform: scaleX(1); }
+  .schedule .day { font-family: Newsreader, serif; font-size: 19px; }
+  .schedule .session { color: var(--ink-muted); transition: color .3s; }
+  .schedule li:hover .session { color: var(--ink); }
+  .schedule time { font-variant-numeric: tabular-nums; }
+  .schedule li.is-next .day::after { content: "next"; margin-left: 10px; font-family: Figtree, sans-serif; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: #ffb4cf; }
+
+  .footer-links { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 24px; margin-top: 30px; list-style: none; font-size: 14px; }
+  .footer-links a { color: var(--ink-muted); background-size: 0 1px; transition: background-size .35s ease, color .3s; }
+  .footer-links a:hover { color: var(--ink); background-size: 100% 1px; }
+
+  .legal {
+    position: absolute; left: clamp(24px, 4.6vw, 72px); right: clamp(24px, 4.6vw, 72px); bottom: 22px;
+    display: flex; justify-content: space-between; font-size: 12px; color: rgba(251, 247, 255, .55);
+    opacity: var(--night, 0); transition: opacity .4s;
+  }
+
+  a:focus-visible { outline: 2px solid #ffb4cf; outline-offset: 4px; border-radius: 2px; }
+
+  @media (max-width: 860px) {
+    .footer { height: auto; min-height: 100svh; }
+    .footer-content { grid-template-columns: 1fr; gap: 36px; }
+    .headline { margin-top: 28px; }
+  }
+</style>
+</head>
+<body>
+
+<main class="page-body">
+  <p>A small public observatory on the hill above the river, run by volunteers since 1898.</p>
+  <small>Contenido de relleno de la página. Baja hasta el footer: al bajar se hace de noche y se abre la cúpula.</small>
+</main>
+
+<footer class="footer">
+  <canvas class="scene" aria-hidden="true"></canvas>
+  <canvas class="scene-life" aria-hidden="true"></canvas>
+
+  <div class="footer-content">
+    <div>
+      <a class="brand" href="#">
+        <svg viewBox="0 0 26 26" fill="none" aria-hidden="true">
+          <path d="M4 15a9 9 0 0 1 18 0z" fill="currentColor"/>
+          <path d="M12 6.2h2V15h-2z" fill="#3a2d9c"/>
+          <rect x="5" y="16.5" width="16" height="6" rx=".6" fill="currentColor"/>
+          <rect x="11.5" y="18.5" width="3" height="4" fill="#3a2d9c"/>
+        </svg>
+        Evenfall
+      </a>
+      <h2 class="headline">The dome opens<br>when the light goes.</h2>
+      <p class="next-open"><span data-next-open>Next open on Thursday, doors at 18:30.</span> <a href="#">Book a place</a></p>
+    </div>
+
+    <div>
+      <ul class="schedule">
+        <li data-days="4,5" data-time="18:30"><span class="day">Thursday, Friday</span><span class="session">Family hour</span><time>18:30</time></li>
+        <li data-days="6" data-time="20:00"><span class="day">Saturday</span><span class="session">Deep sky</span><time>20:00</time></li>
+        <li data-days="0" data-time="19:00"><span class="day">Sunday</span><span class="session">Moon and planets</span><time>19:00</time></li>
+      </ul>
+      <ul class="footer-links">
+        <li><a href="#">Getting here</a></li>
+        <li><a href="#">The 1898 refractor</a></li>
+        <li><a href="#">What to wear</a></li>
+        <li><a href="#">Night school</a></li>
+        <li><a href="#">Step-free access</a></li>
+        <li><a href="#">Volunteer</a></li>
+        <li><a href="#">Cloud calls</a></li>
+        <li><a href="#">Red torches only</a></li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="legal"><span>© Evenfall Observatory</span><span>Lights out at the gate, please</span></div>
+</footer>
+
+<script>
+// los planos van incrustados (build.py) para que WebGL pueda leerlos también abriendo el archivo con file://
+const ASSETS = /*ASSETS*/{};
+const SCENE = /*SCENE*/{};
+</script>
+<script>
+// ---------------------------------------------------------------- próxima sesión según el día de hoy
+(function showNextOpening() {
+  const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const rows = [...document.querySelectorAll('.schedule li')];
+  const now = new Date();
+  let best = null;
+  for (let daysAhead = 0; daysAhead < 7 && !best; daysAhead++) {
+    const weekday = (now.getDay() + daysAhead) % 7;
+    for (const row of rows) {
+      if (!row.dataset.days.split(',').map(Number).includes(weekday)) continue;
+      const [hours, minutes] = row.dataset.time.split(':').map(Number);
+      const minutesNow = now.getHours() * 60 + now.getMinutes();
+      if (daysAhead === 0 && hours * 60 + minutes <= minutesNow) continue;
+      best = { row, daysAhead, weekday, time: row.dataset.time };
+    }
+  }
+  if (!best) return;
+  best.row.classList.add('is-next');
+  const when = best.daysAhead === 0 ? 'Open tonight' : best.daysAhead === 1 ? 'Next open tomorrow' : `Next open on ${dayNames[best.weekday]}`;
+  document.querySelector('[data-next-open]').textContent = `${when}, doors at ${best.time}.`;
+})();
+
+// ---------------------------------------------------------------- utilidades
+function clamp(value, minimum = 0, maximum = 1) { return Math.min(maximum, Math.max(minimum, value)); }
+function smoothstep(edgeStart, edgeEnd, value) { const progress = clamp((value - edgeStart) / (edgeEnd - edgeStart)); return progress * progress * (3 - 2 * progress); }
+function seededRandom(seed) { let state = seed % 2147483647; return () => (state = state * 16807 % 2147483647) / 2147483647; }
+function loadImage(source) { return new Promise((resolve, reject) => { const image = new Image(); image.onload = () => resolve(image); image.onerror = reject; image.src = source; }); }
+
+const footer = document.querySelector('.footer');
+const sceneCanvas = document.querySelector('.scene');
+const lifeCanvas = document.querySelector('.scene-life');
+const life = lifeCanvas.getContext('2d');
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const searchParameters = new URLSearchParams(location.search);
+const forcedNight = searchParameters.has('night') ? Number(searchParameters.get('night')) : null;
+if (forcedNight !== null || searchParameters.has('footer')) document.body.classList.add('footer-only');
+
+// ---------------------------------------------------------------- WebGL: los planos con profundidad
+const gl = sceneCanvas.getContext('webgl', { premultipliedAlpha: false, antialias: false });
+
+const VERTEX_SHADER = `
+attribute vec2 corner;
+varying vec2 screenPosition;
+uniform vec2 viewportPixels;
+void main() {
+  screenPosition = (corner * .5 + .5) * viewportPixels;
+  screenPosition.y = viewportPixels.y - screenPosition.y;
+  gl_Position = vec4(corner, 0., 1.);
+}`;
+
+const FRAGMENT_SHADER = `
+precision highp float;
+varying vec2 screenPosition;
+uniform sampler2D duskPlate, nightPlate, openPlate, masks, details;
+uniform vec2 platePixels;
+uniform float plateScale;
+uniform vec2 plateOffset;
+uniform vec2 parallaxPixels;
+uniform float nightAmount, openAmount, seconds;
+uniform vec2 slitPivot;
+uniform float openReach;
+
+float hash(vec2 point) { return fract(sin(dot(point, vec2(127.1, 311.7))) * 43758.5453); }
+float noise(vec2 point) {
+  vec2 cell = floor(point), fraction = fract(point);
+  vec2 eased = fraction * fraction * (3. - 2. * fraction);
+  return mix(mix(hash(cell), hash(cell + vec2(1, 0)), eased.x), mix(hash(cell + vec2(0, 1)), hash(cell + vec2(1, 1)), eased.x), eased.y);
+}
+
+void main() {
+  // de píxel de pantalla a píxel del plano; el parallax desplaza más lo cercano (profundidad = canal R)
+  vec2 basePlate = (screenPosition - plateOffset) / plateScale;
+  vec2 plate = basePlate;
+  for (int step = 0; step < 4; step++) {
+    float depth = texture2D(masks, plate / platePixels).r;
+    plate = basePlate - parallaxPixels * (depth - .2) / plateScale;
+  }
+  vec3 maskValues = texture2D(masks, plate / platePixels).rgb;
+  float sky = maskValues.g, grass = maskValues.b;
+
+  // viento en la hierba y el brezo: ondas que recorren la ladera, con rachas
+  float gust = .55 + .45 * sin(seconds * .45 + plate.x * .004);
+  float sway = sin(plate.x * .021 - seconds * 1.6 + sin(plate.y * .013 + seconds * .5) * 2.2) + .5 * sin(plate.x * .07 - seconds * 2.7);
+  plate.x += grass * sway * gust * 2.4;
+  plate.y += grass * abs(sway) * gust * .8;
+
+  // por encima del plano (móvil alto) el cielo se refleja: es cielo liso, no se nota la costura
+  plate.y = abs(plate.y);
+  vec2 uv = clamp(plate / platePixels, vec2(.0005), vec2(.9995));
+  vec3 dusk = texture2D(duskPlate, uv).rgb;
+  vec3 night = texture2D(nightPlate, uv).rgb;
+  vec3 opened = texture2D(openPlate, uv).rgb;
+  vec2 detailValues = texture2D(details, uv).rb;
+  float domeChange = texture2D(details, uv).g, river = detailValues.y;
+
+  // la cúpula se abre desde la rendija hacia fuera: primero las compuertas, luego asoma el telescopio
+  float reach = openAmount * openReach;
+  float reveal = domeChange * (1. - smoothstep(reach - 26., reach, distance(plate, slitPivot)));
+  night = mix(night, opened, reveal);
+
+  // estrellas que titilan: lo que sobresale de sus vecinas en el cielo de noche
+  vec2 texel = 1. / platePixels;
+  vec3 neighbours = (texture2D(nightPlate, uv + vec2(3, 0) * texel).rgb + texture2D(nightPlate, uv - vec2(3, 0) * texel).rgb +
+                     texture2D(nightPlate, uv + vec2(0, 3) * texel).rgb + texture2D(nightPlate, uv - vec2(0, 3) * texel).rgb) * .25;
+  vec3 starLight = max(night - neighbours, 0.);
+  // el telescopio sale por encima de la cresta y cae dentro de la máscara de cielo: ahí no hay estrellas
+  float starZone = sky * (1. - smoothstep(.02, .2, domeChange));
+  float twinkle = noise(plate * .05 + seconds * 1.3) * 1.1 - .35;
+  night += starLight * twinkle * starZone * .9;
+
+  // brillos que corren por el río
+  float ripples = pow(noise(plate * vec2(.09, .55) + vec2(seconds * .7, seconds * .15)), 7.) * 1.6;
+  vec3 shimmer = mix(vec3(1., .86, .93), vec3(.65, .72, 1.), nightAmount) * ripples * river;
+
+  // la transición no es lineal: el cielo se apaga antes que el suelo, como en un anochecer de verdad
+  float skyNight = smoothstep(0., .9, nightAmount);
+  float groundNight = smoothstep(.06, .96, nightAmount);
+  float mixAmount = mix(groundNight, skyNight, sky);
+  vec3 color = mix(dusk, night, mixAmount) + shimmer * (.5 + .5 * (1. - mixAmount));
+  gl_FragColor = vec4(color, 1.);
+}`;
+
+function compileProgram() {
+  const program = gl.createProgram();
+  for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX_SHADER], [gl.FRAGMENT_SHADER, FRAGMENT_SHADER]]) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source); gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
+    gl.attachShader(program, shader);
+  }
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+  return program;
+}
+
+function uploadTexture(image, unit) {
+  const texture = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE0 + unit);
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, image);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return texture;
+}
+
+// ---------------------------------------------------------------- encuadre: el plano cubre el footer y la cúpula queda debajo del texto
+let placement = null, depthReader = null, skyStars = [], deviceScale = 1;
+function computePlacement() {
+  const rectangle = footer.getBoundingClientRect();
+  const width = rectangle.width, height = rectangle.height;
+  const textBottom = Math.max(...[...footer.querySelectorAll('.next-open, .footer-links')].map(element => element.getBoundingClientRect().bottom - rectangle.top));
+  const parallaxMargin = 1.07;
+  const plateScale = Math.max(width / SCENE.plateWidth, height / SCENE.plateHeight) * parallaxMargin;
+  const [domeX, domeTopY] = SCENE.domeTop;
+  // el telescopio asoma por encima de la cúpula (hasta openMaskBox[1]): se deja sitio para que no pise los enlaces
+  const telescopeRise = (domeTopY - SCENE.openMaskBox[1]) * plateScale;
+  const domeTarget = Math.max(height * .5, textBottom + 28 + telescopeRise);
+  const offsetY = clamp(domeTarget - domeTopY * plateScale, height - SCENE.plateHeight * plateScale, height * .35);
+  const domeScreenX = width > 860 ? width * .74 : width * .66;
+  const offsetX = clamp(domeScreenX - domeX * plateScale, width - SCENE.plateWidth * plateScale, 0);
+  return { width, height, plateScale, offsetX, offsetY };
+}
+function fitFooterHeight() {
+  // en móvil el texto ocupa mucho: el footer crece para que el paisaje tenga sitio debajo
+  footer.style.minHeight = '';
+  if (innerWidth > 860) return;
+  const textBottom = Math.max(...[...footer.querySelectorAll('.footer-links')].map(element => element.getBoundingClientRect().bottom - footer.getBoundingClientRect().top));
+  footer.style.minHeight = `${Math.round(textBottom + Math.max(innerHeight * .62, 480))}px`;
+}
+
+// profundidad en la CPU, para colocar antorchas y estrellas con el mismo parallax que el shader
+function buildDepthReader(masksImage) {
+  const canvas = document.createElement('canvas');
+  canvas.width = masksImage.width; canvas.height = masksImage.height;
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  context.drawImage(masksImage, 0, 0);
+  const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+  return {
+    depth: (x, y) => pixels[(Math.round(clamp(y, 0, canvas.height - 1)) * canvas.width + Math.round(clamp(x, 0, canvas.width - 1))) * 4] / 255,
+    sky: (x, y) => pixels[(Math.round(clamp(y, 0, canvas.height - 1)) * canvas.width + Math.round(clamp(x, 0, canvas.width - 1))) * 4 + 1] / 255
+  };
+}
+function plateToScreen(plateX, plateY, depth, parallax) {
+  return [placement.offsetX + plateX * placement.plateScale + parallax[0] * (depth - .2), placement.offsetY + plateY * placement.plateScale + parallax[1] * (depth - .2)];
+}
+
+// ---------------------------------------------------------------- vida encima: antorchas, pájaros, estrella fugaz
+function buildTorches() {
+  const torches = [];
+  const path = SCENE.path;
+  let side = 1;
+  for (let index = 3; index < path.length; index += 6) {
+    const [centerX, centerY, halfWidth] = path[index];
+    const plateX = centerX + side * (halfWidth + 10 + (centerY - path[0][1]) * .04);
+    torches.push({ plateX, plateY: centerY, depth: depthReader.depth(plateX, centerY), phase: index * 1.7 });
+    side = -side;
+  }
+  return torches;
+}
+let torches = [];
+
+function paintTorches(seconds, night, parallax) {
+  const glow = smoothstep(.45, .95, night);
+  if (glow < .01) return;
+  for (const torch of torches) {
+    const [x, y] = plateToScreen(torch.plateX, torch.plateY, torch.depth, parallax);
+    const size = placement.plateScale * (3 + torch.depth * 8);
+    const flicker = reduceMotion ? 1 : .85 + .15 * Math.sin(seconds * 11 + torch.phase) * Math.sin(seconds * 6.3 + torch.phase * 2);
+    // poste
+    life.globalCompositeOperation = 'source-over';
+    life.strokeStyle = `rgba(20, 12, 18, ${.85 * glow})`; life.lineWidth = Math.max(1, size * .12);
+    life.beginPath(); life.moveTo(x, y); life.lineTo(x, y - size * 1.4); life.stroke();
+    // charco de luz sobre el camino y la hierba
+    life.globalCompositeOperation = 'lighter';
+    const poolRadius = size * 5 * flicker;
+    const pool = life.createRadialGradient(x, y, 0, x, y, poolRadius);
+    pool.addColorStop(0, `rgba(255, 90, 40, ${.22 * glow})`); pool.addColorStop(1, 'rgba(255, 60, 30, 0)');
+    life.save(); life.translate(x, y); life.scale(1, .38); life.translate(-x, -y);
+    life.fillStyle = pool; life.fillRect(x - poolRadius, y - poolRadius, poolRadius * 2, poolRadius * 2); life.restore();
+    // llama y halo
+    const flameY = y - size * 1.5, haloRadius = size * 2.6 * flicker;
+    const halo = life.createRadialGradient(x, flameY, 0, x, flameY, haloRadius);
+    halo.addColorStop(0, `rgba(255, 226, 180, ${glow})`); halo.addColorStop(.12, `rgba(255, 120, 50, ${.75 * glow})`); halo.addColorStop(.4, `rgba(255, 70, 30, ${.18 * glow})`); halo.addColorStop(1, 'rgba(255, 40, 20, 0)');
+    life.fillStyle = halo; life.fillRect(x - haloRadius, flameY - haloRadius, haloRadius * 2, haloRadius * 2);
+  }
+  life.globalCompositeOperation = 'source-over';
+}
+
+const flocks = [
+  { birds: 9, scale: 1, speed: .016, start: .62, heightFraction: .58, phase: 0 },
+  { birds: 5, scale: .62, speed: .011, start: .2, heightFraction: .64, phase: 2.1 }
+];
+function paintBirds(seconds, night) {
+  const alpha = (1 - smoothstep(.35, .8, night)) * .8;
+  if (alpha < .02) return;
+  const { width, height } = placement;
+  life.strokeStyle = `rgba(28, 20, 45, ${alpha})`; life.lineCap = 'round';
+  for (const flock of flocks) {
+    const span = width * 1.4;
+    // vuelan hacia la izquierda, por encima del valle
+    const flockX = width * 1.2 - (((flock.start * span + (reduceMotion ? 0 : seconds * flock.speed * width)) % span));
+    const flockY = height * flock.heightFraction + Math.sin(seconds * .25 + flock.phase) * height * .015;
+    const birdSize = Math.max(3.2, width * .0032) * flock.scale;
+    for (let index = 0; index < flock.birds; index++) {
+      const rank = Math.ceil(index / 2), side = index % 2 ? 1 : -1;
+      const birdX = flockX + rank * birdSize * 4.2 + Math.sin(index * 3.1 + seconds * .7) * birdSize * .8;
+      const birdY = flockY + side * rank * birdSize * 1.7 + Math.cos(index * 1.7 + seconds * .5) * birdSize * .6;
+      const flap = reduceMotion ? .3 : Math.sin(seconds * 8 + index * 1.3);
+      life.lineWidth = Math.max(1, birdSize * .28);
+      life.beginPath();
+      life.moveTo(birdX - birdSize, birdY - flap * birdSize * .55);
+      life.quadraticCurveTo(birdX - birdSize * .4, birdY - birdSize * .3 - flap * birdSize * .3, birdX, birdY);
+      life.quadraticCurveTo(birdX + birdSize * .4, birdY - birdSize * .3 - flap * birdSize * .3, birdX + birdSize, birdY - flap * birdSize * .55);
+      life.stroke();
+    }
+  }
+}
+
+let shootingStar = null, nextShootingStarTime = 9;
+const starRandom = seededRandom(2024);
+function paintShootingStar(seconds, night) {
+  if (reduceMotion || night < .7) return;
+  const { width, height } = placement;
+  if (shootingStar && seconds < shootingStar.start) shootingStar = null;
+  if (!shootingStar && seconds > nextShootingStarTime) {
+    shootingStar = { start: seconds, x: width * (.3 + starRandom() * .25), y: height * (.12 + starRandom() * .16), length: width * (.06 + starRandom() * .04), travel: width * .16 };
+  }
+  if (!shootingStar) return;
+  const progress = (seconds - shootingStar.start) / .85;
+  if (progress > 1) { shootingStar = null; nextShootingStarTime = seconds + 5 + starRandom() * 7; return; }
+  const angle = Math.PI * .86;
+  const headX = shootingStar.x + Math.cos(angle) * shootingStar.travel * progress, headY = shootingStar.y + Math.sin(angle) * shootingStar.travel * progress;
+  const tailX = headX - Math.cos(angle) * shootingStar.length, tailY = headY - Math.sin(angle) * shootingStar.length;
+  const trail = life.createLinearGradient(tailX, tailY, headX, headY);
+  const alpha = Math.sin(progress * Math.PI) * night;
+  trail.addColorStop(0, 'rgba(220, 230, 255, 0)'); trail.addColorStop(1, `rgba(245, 248, 255, ${alpha})`);
+  life.strokeStyle = trail; life.lineWidth = 1.5; life.lineCap = 'round';
+  life.beginPath(); life.moveTo(tailX, tailY); life.lineTo(headX, headY); life.stroke();
+}
+
+// ---------------------------------------------------------------- bucle
+let program, uniforms, displayedNight = forcedNight ?? 0, running = true, recording = false, startTime = performance.now();
+let pointerTarget = [0, 0], pointerSmoothed = [0, 0];
+
+function targetNight() {
+  if (forcedNight !== null) return clamp(forcedNight);
+  const rectangle = footer.getBoundingClientRect();
+  return smoothstep(.55, 1, clamp(1 - rectangle.top / innerHeight));
+}
+function scrollParallax() {
+  // al entrar el footer la cámara "sube": lo cercano se desplaza más que el valle
+  const rectangle = footer.getBoundingClientRect();
+  const progress = clamp(1 - rectangle.top / innerHeight);
+  return (1 - progress) * placement.height * .07;
+}
+
+function resize() {
+  fitFooterHeight();
+  placement = computePlacement();
+  deviceScale = Math.min(devicePixelRatio || 1, 2);
+  for (const canvas of [sceneCanvas, lifeCanvas]) { canvas.width = Math.round(placement.width * deviceScale); canvas.height = Math.round(placement.height * deviceScale); }
+  gl.viewport(0, 0, sceneCanvas.width, sceneCanvas.height);
+}
+
+function paintScene(seconds) {
+  const night = displayedNight, open = smoothstep(.6, 1, night);
+  footer.style.setProperty('--night', night.toFixed(3));
+  const parallax = [pointerSmoothed[0] * placement.width * .012, scrollParallax() + pointerSmoothed[1] * placement.height * .01];
+
+  gl.uniform2f(uniforms.viewportPixels, placement.width, placement.height);
+  gl.uniform1f(uniforms.plateScale, placement.plateScale);
+  gl.uniform2f(uniforms.plateOffset, placement.offsetX, placement.offsetY);
+  gl.uniform2f(uniforms.parallaxPixels, parallax[0], parallax[1]);
+  gl.uniform1f(uniforms.nightAmount, night);
+  gl.uniform1f(uniforms.openAmount, open);
+  gl.uniform1f(uniforms.seconds, reduceMotion ? 0 : seconds);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+  life.setTransform(deviceScale, 0, 0, deviceScale, 0, 0);
+  life.clearRect(0, 0, placement.width, placement.height);
+  paintBirds(seconds, night);
+  paintShootingStar(seconds, night);
+  paintTorches(seconds, night, parallax);
+}
+
+function stepSmoothing() {
+  displayedNight += (targetNight() - displayedNight) * (reduceMotion ? 1 : .045);
+  pointerSmoothed = pointerSmoothed.map((value, index) => value + (pointerTarget[index] - value) * .04);
+}
+function frame(now) {
+  if (recording) return;
+  stepSmoothing();
+  paintScene((now - startTime) / 1000 + 6);
+  if (running) requestAnimationFrame(frame);
+}
+// para grabar vídeo fotograma a fotograma: renderAt(segundos) pinta ese instante exacto
+window.renderAt = (seconds, night, pointer) => {
+  recording = true;
+  if (night === undefined) { stepSmoothing(); stepSmoothing(); } else displayedNight = night;
+  if (pointer) pointerSmoothed = pointer;
+  paintScene(seconds);
+};
+
+async function start() {
+  const [dusk, night, opened, masks, details] = await Promise.all(['dusk', 'night', 'open', 'masks', 'details'].map(name => loadImage(ASSETS[name])));
+  program = compileProgram();
+  gl.useProgram(program);
+  const buffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  const cornerLocation = gl.getAttribLocation(program, 'corner');
+  gl.enableVertexAttribArray(cornerLocation);
+  gl.vertexAttribPointer(cornerLocation, 2, gl.FLOAT, false, 0, 0);
+  uniforms = Object.fromEntries(['viewportPixels', 'platePixels', 'plateScale', 'plateOffset', 'parallaxPixels', 'nightAmount', 'openAmount', 'seconds', 'slitPivot', 'openReach',
+    'duskPlate', 'nightPlate', 'openPlate', 'masks', 'details'].map(name => [name, gl.getUniformLocation(program, name)]));
+  [dusk, night, opened, masks, details].forEach((image, unit) => uploadTexture(image, unit));
+  ['duskPlate', 'nightPlate', 'openPlate', 'masks', 'details'].forEach((name, unit) => gl.uniform1i(uniforms[name], unit));
+  gl.uniform2f(uniforms.platePixels, SCENE.plateWidth, SCENE.plateHeight);
+  gl.uniform2f(uniforms.slitPivot, SCENE.slitPivot[0], SCENE.slitPivot[1]);
+  const [boxLeft, boxTop, boxRight, boxBottom] = SCENE.openMaskBox;
+  const farthestCorner = Math.max(...[[boxLeft, boxTop], [boxRight, boxTop], [boxLeft, boxBottom], [boxRight, boxBottom]].map(([x, y]) => Math.hypot(x - SCENE.slitPivot[0], y - SCENE.slitPivot[1])));
+  gl.uniform1f(uniforms.openReach, farthestCorner + 30);
+
+  depthReader = buildDepthReader(masks);
+  torches = buildTorches();
+  resize();
+  frame(performance.now());
+  document.fonts.ready.then(resize);
+  let resizeTimer;
+  new ResizeObserver(() => { clearTimeout(resizeTimer); resizeTimer = setTimeout(resize, 100); }).observe(footer);
+  new IntersectionObserver(([entry]) => {
+    const wasRunning = running; running = entry.isIntersecting;
+    if (running && !wasRunning && !recording) requestAnimationFrame(frame);
+  }).observe(footer);
+  footer.addEventListener('pointermove', event => {
+    const rectangle = footer.getBoundingClientRect();
+    pointerTarget = [(event.clientX - rectangle.left) / rectangle.width - .5, (event.clientY - rectangle.top) / rectangle.height - .5].map(value => -value * 2);
+  });
+  footer.addEventListener('pointerleave', () => { pointerTarget = [0, 0]; });
+  window.sceneReady = true;
+}
+start().catch(error => { console.error(error); window.sceneError = String(error); });
+</script>
+</body>
+</html>
