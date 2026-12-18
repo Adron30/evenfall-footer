@@ -14,7 +14,7 @@ import bmesh
 import bpy
 import numpy
 from bpy_extras.object_utils import world_to_camera_view
-from mathutils import Euler, Vector
+from mathutils import Euler, Matrix, Vector
 
 PROJECT_FOLDER = pathlib.Path(__file__).resolve().parent
 ASSET_FOLDER = PROJECT_FOLDER / "assets"
@@ -42,6 +42,21 @@ PATH_CONTROL_POINTS = [(2.0, 2.0), (5.0, 14.0), (1.0, 28.0), (8.0, 42.0), (20.0,
 PATH_HALF_WIDTH_METERS = 0.95
 TORCH_SPACING_METERS = 13.0
 
+HDRI_FOLDER = ASSET_FOLDER / "hdri"
+# brightest pixel of each pure-sky HDRI, measured on the 16k file: (horizontal texture coordinate, elevation in degrees)
+HDRI_SUN = {
+    "kloofendal_48d_partly_cloudy_puresky": (0.595, 47.8),
+    "table_mountain_1_puresky": (0.637, 12.7),
+    "qwantani_night_puresky": (0.782, 84.0),
+    "qwantani_sunset_puresky": (0.6, 6.0),
+    "belfast_sunset_puresky": (0.604, 1.8),
+}
+HDRI_STATES = {
+    "day": {"hdri": "kloofendal_48d_partly_cloudy_puresky", "sky_strength": 1.0},
+    "dusk": {"hdri": "table_mountain_1_puresky", "sky_strength": 1.0},
+    "night": {"hdri": "qwantani_night_puresky", "sky_strength": 0.05},
+}
+
 STATE_SETTINGS = {
     "day": {"sun_elevation": 34.0, "sun_rotation": 105.0, "sun_strength": 45.0, "sun_color": (1.0, 0.96, 0.9), "exposure": -3.35,
             "window_glow": 0.0, "torches": False, "dome_open": False, "haze_color": (0.58, 0.7, 0.88), "haze_amount": 0.24,
@@ -53,6 +68,11 @@ STATE_SETTINGS = {
               "window_glow": 9.0, "torches": True, "dome_open": False, "haze_color": (0.05, 0.07, 0.14), "haze_amount": 0.55,
               "cloud_lit": (0.05, 0.06, 0.1), "cloud_shadow": (0.012, 0.015, 0.03), "cloud_cover": 0.62, "cloud_stretch": 3.0},
 }
+for state_name, hdri_settings in HDRI_STATES.items():
+    STATE_SETTINGS[state_name].update(hdri_settings, sun_strength=0.0, sun_elevation=HDRI_SUN[hdri_settings["hdri"]][1])
+STATE_SETTINGS["day"].update(exposure=0.0, haze_color=(0.62, 0.72, 0.86), haze_amount=0.2)
+STATE_SETTINGS["dusk"].update(hdri="qwantani_sunset_puresky", sun_elevation=6.0, sun_rotation=-26.0, exposure=-1.1, sky_saturation=1.3, haze_color=(0.75, 0.55, 0.45), haze_amount=0.18)
+STATE_SETTINGS["night"].update(sun_strength=0.08, exposure=0.3, haze_color=(0.02, 0.03, 0.065), haze_amount=0.35, sky_tint=(0.32, 0.5, 1.0), sky_strength=0.035)
 STATE_SETTINGS["night_open"] = dict(STATE_SETTINGS["night"], dome_open=True)
 STATE_SETTINGS["data"] = dict(STATE_SETTINGS["day"])
 STATE_SETTINGS["clay"] = dict(STATE_SETTINGS["day"])
@@ -66,13 +86,19 @@ def parse_arguments():
     parser.add_argument("--no-scatter", action="store_true")
     parser.add_argument("--output", default="")
     parser.add_argument("--border", default="", help="min_x,min_y,max_x,max_y in 0-1 from the top left")
+    parser.add_argument("--sky", default="", help="override the HDRI name")
+    parser.add_argument("--sun-rotation", type=float, default=None)
     arguments_after_separator = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     return parser.parse_args(arguments_after_separator)
 
 
 ARGUMENTS = parse_arguments()
 RENDER_ASPECT = RENDER_WIDTH_PIXELS / RENDER_HEIGHT_PIXELS
-STATE = STATE_SETTINGS[ARGUMENTS.state]
+STATE = dict(STATE_SETTINGS[ARGUMENTS.state])
+if ARGUMENTS.sky:
+    STATE.update(hdri=ARGUMENTS.sky, sun_elevation=HDRI_SUN[ARGUMENTS.sky][1])
+if ARGUMENTS.sun_rotation is not None:
+    STATE["sun_rotation"] = ARGUMENTS.sun_rotation
 started_seconds = time.time()
 
 
@@ -138,7 +164,8 @@ def plateau_weight(x, y):
 def terrain_height(x, y):
     x = numpy.asarray(x, dtype=numpy.float64)
     y = numpy.asarray(y, dtype=numpy.float64)
-    rolling = (3.0 * BASE_NOISE.fbm(x / 110.0, y / 110.0, 5) + 1.6 * BASE_NOISE.fbm(x / 23.0 + 5.0, y / 23.0, 4)) * (1.0 - plateau_weight(x, y))
+    rolling = (3.0 * BASE_NOISE.fbm(x / 110.0, y / 110.0, 5) + 1.6 * BASE_NOISE.fbm(x / 23.0 + 5.0, y / 23.0, 4)
+               + 0.45 * SIDE_NOISE.fbm(x / 6.5 + 3.0, y / 6.5 - 2.0, 3)) * (1.0 - plateau_weight(x, y))
     knoll = KNOLL_HEIGHT_METERS * numpy.exp(-(((x - 4.0) / 62.0) ** 2 + ((y + 34.0) / 46.0) ** 2) / 2)
     hill_shape = numpy.exp(-(((x - HILL_CENTER[0]) / 68.0) ** 2 + ((y - HILL_CENTER[1]) / 58.0) ** 2) / 2)
     hill = HILL_HEIGHT_METERS * numpy.minimum(hill_shape, 0.935) / 0.935
@@ -356,12 +383,16 @@ def terrain_material(name):
     near_vector = scaled_coordinates(tree, 3.2)
     far_vector = scaled_coordinates(tree, 70.0)
     grass_color, grass_roughness, grass_normal = textured_set(tree, "sparse_grass", near_vector)
-    trail_color, trail_roughness, trail_normal = textured_set(tree, "rocky_trail", scaled_coordinates(tree, 2.4))
+    trail_color, trail_roughness, trail_normal = textured_set(tree, "grass_path_2", scaled_coordinates(tree, 2.2))
+    floor_color, floor_roughness, floor_normal = textured_set(tree, "forest_ground_04", scaled_coordinates(tree, 3.0))
+    slope_color, slope_roughness, slope_normal = textured_set(tree, "rocky_terrain_02", scaled_coordinates(tree, 4.0))
     aerial_color, aerial_roughness, aerial_normal = textured_set(tree, "aerial_grass_rock", far_vector)
     camera_data = tree.nodes.new("ShaderNodeCameraData")
     far_blend = map_range(tree, camera_data.outputs["View Distance"], 140.0, 650.0)
     meadow_patches = map_range(tree, noise_value(tree, scaled_coordinates(tree, 14.0), 1.0, detail=5.0), 0.3, 0.7)
-    meadow_tint = mix_color(tree, meadow_patches, (0.16, 0.2, 0.065, 1.0), (0.27, 0.27, 0.1, 1.0))
+    dry_patches = map_range(tree, noise_value(tree, scaled_coordinates(tree, 38.0), 1.0, detail=6.0), 0.5, 0.75)
+    meadow_tint = mix_color(tree, meadow_patches, (0.15, 0.2, 0.06, 1.0), (0.26, 0.27, 0.1, 1.0))
+    meadow_tint = mix_color(tree, math_node(tree, "MULTIPLY", dry_patches, 0.7), meadow_tint, (0.36, 0.31, 0.16, 1.0))
     grass_color = mix_color(tree, 0.72, grass_color, meadow_tint)
     aerial_color = hue_saturation(tree, aerial_color, saturation=0.85, value=1.0, hue=0.5)
     ground_color = mix_color(tree, far_blend, grass_color, aerial_color)
@@ -371,22 +402,23 @@ def terrain_material(name):
     ground_color.node.blend_type = "MULTIPLY"
     forest_attribute = tree.nodes.new("ShaderNodeAttribute")
     forest_attribute.attribute_name = "trees"
-    forest_shade = mix_color(tree, math_node(tree, "MULTIPLY", forest_attribute.outputs["Fac"], 0.75), ground_color, (0.035, 0.05, 0.03, 1.0))
+    floor_amount = map_range(tree, forest_attribute.outputs["Fac"], 0.08, 0.45)
+    forest_shade = mix_color(tree, math_node(tree, "MULTIPLY", floor_amount, 0.9), ground_color, hue_saturation(tree, floor_color, saturation=0.9, value=0.7))
     geometry = tree.nodes.new("ShaderNodeNewGeometry")
     separate_normal = tree.nodes.new("ShaderNodeSeparateXYZ")
     tree.links.new(geometry.outputs["Normal"], separate_normal.inputs["Vector"])
     steepness = map_range(tree, separate_normal.outputs["Z"], 0.82, 0.62)
-    rock_color = hue_saturation(tree, trail_color, saturation=0.6, value=0.85)
+    rock_color = hue_saturation(tree, slope_color, saturation=0.7, value=0.85)
     sloped = mix_color(tree, steepness, forest_shade, rock_color)
     path_attribute = tree.nodes.new("ShaderNodeAttribute")
     path_attribute.attribute_name = "path"
     path_breakup = noise_value(tree, scaled_coordinates(tree, 1.6), 1.0, detail=5.0)
     path_factor = map_range(tree, math_node(tree, "ADD", path_attribute.outputs["Fac"], math_node(tree, "MULTIPLY", math_node(tree, "SUBTRACT", path_breakup, 0.5), 0.6)), 0.35, 0.7)
-    final_color = mix_color(tree, path_factor, sloped, mix_color(tree, 0.45, hue_saturation(tree, trail_color, saturation=0.5, value=0.5), (0.2, 0.15, 0.1, 1.0)))
+    final_color = mix_color(tree, path_factor, sloped, hue_saturation(tree, trail_color, saturation=0.9, value=0.55))
     tree.links.new(final_color, shader.inputs["Base Color"])
     roughness_mix = mix_color(tree, far_blend, grass_roughness, aerial_roughness)
     tree.links.new(roughness_mix, shader.inputs["Roughness"])
-    normal_color = mix_color(tree, path_factor, mix_color(tree, far_blend, grass_normal, aerial_normal), trail_normal)
+    normal_color = mix_color(tree, path_factor, mix_color(tree, far_blend, mix_color(tree, steepness, mix_color(tree, floor_amount, grass_normal, floor_normal), slope_normal), aerial_normal), trail_normal)
     normal_map = tree.nodes.new("ShaderNodeNormalMap")
     normal_map.inputs["Strength"].default_value = 0.8
     tree.links.new(normal_color, normal_map.inputs["Color"])
@@ -399,10 +431,19 @@ def plaster_material():
     material = new_material("plaster", pass_index=7)
     tree = material.node_tree
     shader = principled_of(material)
-    color, roughness, normal_color = textured_set(tree, "plastered_wall_02", scaled_coordinates(tree, 2.5))
-    tinted = mix_color(tree, 0.55, color, (0.86, 0.82, 0.74, 1.0))
+    color, roughness, normal_color = textured_set(tree, "white_plaster_rough_02", scaled_coordinates(tree, 2.2))
+    tinted = mix_color(tree, 0.35, color, (0.85, 0.82, 0.75, 1.0))
     grime = map_range(tree, noise_value(tree, scaled_coordinates(tree, 1.8), 1.0, detail=8.0), 0.45, 0.75)
-    tree.links.new(mix_color(tree, math_node(tree, "MULTIPLY", grime, 0.35), tinted, (0.42, 0.38, 0.32, 1.0)), shader.inputs["Base Color"])
+    world_position = tree.nodes.new("ShaderNodeNewGeometry").outputs["Position"]
+    streak_mapping = tree.nodes.new("ShaderNodeMapping")
+    tree.links.new(world_position, streak_mapping.inputs["Vector"])
+    streak_mapping.inputs["Scale"].default_value = (9.0, 9.0, 0.35)
+    rain_streaks = map_range(tree, noise_value(tree, streak_mapping.outputs["Vector"], 1.0, detail=4.0, roughness=0.5), 0.5, 0.72)
+    object_height = tree.nodes.new("ShaderNodeSeparateXYZ")
+    tree.links.new(tree.nodes.new("ShaderNodeTexCoord").outputs["Object"], object_height.inputs["Vector"])
+    ground_splash = map_range(tree, object_height.outputs["Z"], 1.1, 0.0)
+    dirt = math_node(tree, "MAXIMUM", math_node(tree, "MULTIPLY", grime, 0.3), math_node(tree, "MAXIMUM", math_node(tree, "MULTIPLY", rain_streaks, 0.4), math_node(tree, "MULTIPLY", ground_splash, 0.55)))
+    tree.links.new(mix_color(tree, dirt, tinted, (0.36, 0.33, 0.27, 1.0)), shader.inputs["Base Color"])
     tree.links.new(roughness, shader.inputs["Roughness"])
     normal_map = tree.nodes.new("ShaderNodeNormalMap")
     normal_map.inputs["Strength"].default_value = 0.6
@@ -412,13 +453,52 @@ def plaster_material():
 
 
 def dome_material():
+    """Painted steel dome: white paint over rusty panels, meridian and ring seams as dark bumped lines"""
     material = new_material("dome_metal", pass_index=8)
     tree = material.node_tree
     shader = principled_of(material)
+    rust_color, rust_roughness, rust_normal = textured_set(tree, "rusty_painted_metal", scaled_coordinates(tree, 1.6))
     weathering = map_range(tree, noise_value(tree, scaled_coordinates(tree, 0.9), 1.0, detail=10.0), 0.4, 0.8)
-    tree.links.new(mix_color(tree, math_node(tree, "MULTIPLY", weathering, 0.4), (0.8, 0.81, 0.8, 1.0), (0.48, 0.47, 0.44, 1.0)), shader.inputs["Base Color"])
-    shader.inputs["Metallic"].default_value = 0.55
-    tree.links.new(map_range(tree, weathering, 0.0, 1.0, 0.24, 0.45, smooth=False), shader.inputs["Roughness"])
+    paint = mix_color(tree, math_node(tree, "MULTIPLY", weathering, 0.35), (0.78, 0.79, 0.78, 1.0), (0.5, 0.49, 0.46, 1.0))
+    peeling = map_range(tree, noise_value(tree, scaled_coordinates(tree, 0.5), 1.0, detail=12.0, roughness=0.65), 0.66, 0.74)
+    local = tree.nodes.new("ShaderNodeSeparateXYZ")
+    tree.links.new(tree.nodes.new("ShaderNodeTexCoord").outputs["Object"], local.inputs["Vector"])
+    meridian_angle = math_node(tree, "ARCTAN2", local.outputs["Y"], local.outputs["X"])
+    meridian_phase = math_node(tree, "FRACT", math_node(tree, "MULTIPLY", meridian_angle, 32.0 / (2.0 * math.pi)))
+    meridian_seam = map_range(tree, math_node(tree, "ABSOLUTE", math_node(tree, "SUBTRACT", meridian_phase, 0.5)), 0.47, 0.5)
+    ring_phase = math_node(tree, "FRACT", math_node(tree, "MULTIPLY", local.outputs["Z"], 0.42))
+    ring_seam = map_range(tree, math_node(tree, "ABSOLUTE", math_node(tree, "SUBTRACT", ring_phase, 0.5)), 0.46, 0.5)
+    seams = math_node(tree, "MAXIMUM", meridian_seam, ring_seam)
+    stained_seams = math_node(tree, "MAXIMUM", math_node(tree, "MULTIPLY", seams, 0.6), peeling)
+    base = mix_color(tree, stained_seams, paint, hue_saturation(tree, rust_color, saturation=0.8, value=0.75))
+    tree.links.new(base, shader.inputs["Base Color"])
+    shader.inputs["Metallic"].default_value = 0.35
+    tree.links.new(mix_color(tree, peeling, map_range(tree, weathering, 0.0, 1.0, 0.3, 0.5, smooth=False), rust_roughness), shader.inputs["Roughness"])
+    bump = tree.nodes.new("ShaderNodeBump")
+    bump.inputs["Strength"].default_value = 0.35
+    bump.inputs["Distance"].default_value = 0.02
+    tree.links.new(seams, bump.inputs["Height"])
+    rust_normal_map = tree.nodes.new("ShaderNodeNormalMap")
+    tree.links.new(rust_normal, rust_normal_map.inputs["Color"])
+    rust_normal_map.inputs["Strength"].default_value = 0.6
+    tree.links.new(rust_normal_map.outputs["Normal"], bump.inputs["Normal"])
+    tree.links.new(bump.outputs["Normal"], shader.inputs["Normal"])
+    return material
+
+
+def textured_material(name, texture_name, size_meters, tint=None, tint_amount=0.0, pass_index=7, normal_strength=0.8):
+    material = new_material(name, pass_index)
+    tree = material.node_tree
+    shader = principled_of(material)
+    color, roughness, normal_color = textured_set(tree, texture_name, scaled_coordinates(tree, size_meters))
+    if tint is not None:
+        color = mix_color(tree, tint_amount, color, (*tint, 1.0))
+    tree.links.new(color, shader.inputs["Base Color"])
+    tree.links.new(roughness, shader.inputs["Roughness"])
+    normal_map = tree.nodes.new("ShaderNodeNormalMap")
+    normal_map.inputs["Strength"].default_value = normal_strength
+    tree.links.new(normal_color, normal_map.inputs["Color"])
+    tree.links.new(normal_map.outputs["Normal"], shader.inputs["Normal"])
     return material
 
 
@@ -476,15 +556,31 @@ def build_terrain(collection):
     tree_weight = numpy.maximum(numpy.maximum(forest, 0.9 * behind_observatory), 0.8 * hill_flanks) \
         * smoothstep(26.0, 34.0, observatory_distance) * smoothstep(5.0, 9.0, path_distance) \
         * smoothstep(river_half_width(near_y) + 3.0, river_half_width(near_y) + 10.0, river_distance) * smoothstep(55.0, 90.0, camera_distance)
+    observatory_bearing = math.degrees(math.atan2(HILL_CENTER[0], HILL_CENTER[1])) - CAMERA_YAW_DEGREES
+    in_front_of_observatory = camera_distance < math.hypot(*HILL_CENTER) + 6.0
+    sightline_clear = 1.0 - (1.0 - smoothstep(11.0, 19.0, numpy.abs(view_angle - observatory_bearing))) * in_front_of_observatory
+    tree_weight = tree_weight * sightline_clear
     set_point_attribute(near, "trees", tree_weight)
     patches = 0.55 + 0.45 * smoothstep(-0.3, 0.3, PATCH_NOISE.fbm(near_x / 9.0, near_y / 9.0, 3))
     grass_weight = in_view * (1.0 - path_weight) * patches * smoothstep(7.5, 9.0, observatory_distance) \
         * numpy.clip(1.0 - camera_distance / 230.0, 0.0, 1.0) ** 0.6 * smoothstep(river_half_width(near_y), river_half_width(near_y) + 4.0, river_distance)
     set_point_attribute(near, "grass", grass_weight)
-    shrub_weight = in_view * smoothstep(0.1, 0.45, PATCH_NOISE.fbm(near_x / 22.0 + 4.0, near_y / 22.0, 3)) * smoothstep(3.0, 5.5, path_distance) \
-        * smoothstep(12.0, 16.0, observatory_distance) * (camera_distance < 320.0)
+    shrub_weight = in_view * smoothstep(0.0, 0.4, PATCH_NOISE.fbm(near_x / 22.0 + 4.0, near_y / 22.0, 3)) * smoothstep(2.6, 5.0, path_distance) \
+        * smoothstep(11.0, 15.0, observatory_distance) * (camera_distance < 320.0)
     set_point_attribute(near, "shrubs", shrub_weight)
-    set_point_attribute(near, "rocks", in_view * smoothstep(2.6, 4.0, path_distance) * smoothstep(10.0, 14.0, observatory_distance) * (camera_distance < 260.0))
+    rock_clusters = smoothstep(0.15, 0.5, PATCH_NOISE.fbm(near_x / 30.0 - 9.0, near_y / 30.0 + 2.0, 3))
+    set_point_attribute(near, "rocks", in_view * smoothstep(2.6, 4.0, path_distance) * smoothstep(10.0, 14.0, observatory_distance) * (camera_distance < 260.0) * (0.25 + 2.5 * rock_clusters))
+    set_point_attribute(near, "pebbles", in_view * (1.0 - smoothstep(PATH_HALF_WIDTH_METERS + 0.3, PATH_HALF_WIDTH_METERS + 1.6, path_distance)) * (camera_distance < 160.0))
+    forest_edge = smoothstep(0.04, 0.25, tree_weight) * (1.0 - smoothstep(0.45, 0.85, tree_weight))
+    open_ground = (1.0 - smoothstep(0.05, 0.2, tree_weight)) * smoothstep(6.0, 10.0, path_distance) * smoothstep(16.0, 22.0, observatory_distance) \
+        * smoothstep(river_half_width(near_y) + 4.0, river_half_width(near_y) + 12.0, river_distance) * smoothstep(45.0, 70.0, camera_distance)
+    set_point_attribute(near, "edge", in_view * forest_edge * smoothstep(3.0, 5.0, path_distance) * smoothstep(12.0, 16.0, observatory_distance))
+    set_point_attribute(near, "broadleaf", in_view * numpy.maximum(0.5 * forest_edge, 0.25 * tree_weight) * smoothstep(55.0, 90.0, camera_distance))
+    lone_tree_groves = smoothstep(0.25, 0.55, FOREST_NOISE.fbm(near_x / 45.0 + 11.0, near_y / 45.0 - 4.0, 3))
+    set_point_attribute(near, "meadow_trees", in_view * open_ground * lone_tree_groves * sightline_clear)
+    flower_patches = smoothstep(0.1, 0.45, PATCH_NOISE.fbm(near_x / 12.0 + 21.0, near_y / 12.0 - 3.0, 3))
+    set_point_attribute(near, "flowers", grass_weight * flower_patches * (camera_distance < 150.0))
+    set_point_attribute(near, "deadwood", in_view * forest_edge * smoothstep(4.0, 7.0, path_distance) * (camera_distance < 260.0))
     near.data.materials.append(terrain_material("terrain"))
 
     log("terrain: far grid")
@@ -547,7 +643,8 @@ def build_observatory(collection):
     root.location = (HILL_CENTER[0], HILL_CENTER[1], base_height - 0.25)
     root.rotation_euler = (0.0, 0.0, -(math.pi + camera_direction) + math.radians(OBSERVATORY_TURN_DEGREES))
     plaster = plaster_material()
-    stone = simple_material("stone_plinth", (0.34, 0.31, 0.28), roughness=0.85)
+    stone = textured_material("stone_plinth", "stone_wall_04", 2.0)
+    concrete = textured_material("concrete", "concrete_moss", 2.5, tint=(0.5, 0.48, 0.44), tint_amount=0.2)
     trim = simple_material("trim", (0.2, 0.19, 0.18), roughness=0.5)
     frames = simple_material("window_frames", (0.12, 0.08, 0.06), roughness=0.55)
     glass_glow = simple_material("window_glow", (0.05, 0.04, 0.03), roughness=0.15, emission_color=(1.0, 0.6, 0.28), emission_strength=STATE["window_glow"])
@@ -598,7 +695,7 @@ def build_observatory(collection):
     annex = add_primitive("cube", collection, plaster, size=1.0, location=(*annex_center, annex_size[2] / 2 + 0.3))
     annex.scale = annex_size
     pieces.append(annex)
-    parapet = add_primitive("cube", collection, trim, size=1.0, location=(*annex_center, annex_size[2] + 0.42))
+    parapet = add_primitive("cube", collection, concrete, size=1.0, location=(*annex_center, annex_size[2] + 0.42))
     parapet.scale = (annex_size[0] + 0.3, annex_size[1] + 0.3, 0.26)
     pieces.append(parapet)
     pieces.append(add_primitive("cube", collection, stone, size=1.0, location=(*annex_center, 0.2)))
@@ -645,8 +742,51 @@ def build_observatory(collection):
     lens_ring = add_primitive("cylinder", collection, trim, vertices=48, radius=0.47, depth=0.25, location=tube_center + tube_axis * (tube_length / 2 - 0.1))
     lens_ring.rotation_euler = tube.rotation_euler
     pieces.append(lens_ring)
+    bpy.ops.mesh.primitive_torus_add(major_radius=dome_radius + 0.04, minor_radius=0.09, major_segments=128, minor_segments=12,
+                                     location=(*drum_center, dome_base_z + 0.05))
+    dome_rail = bpy.context.object
+    link_object(dome_rail, collection)
+    dome_rail.data.materials.append(trim)
+    pieces.append(dome_rail)
+    roof_top = annex_size[2] + 0.55
+    gutter = add_primitive("cylinder", collection, trim, vertices=16, radius=0.07, depth=annex_size[0], location=(annex_center[0], front_y - 0.2, annex_size[2] + 0.2))
+    gutter.rotation_euler = (0.0, math.pi / 2, 0.0)
+    pieces.append(gutter)
+    downpipe = add_primitive("cylinder", collection, trim, vertices=16, radius=0.055, depth=annex_size[2] + 0.1, location=(annex_center[0] - annex_size[0] / 2 + 0.25, front_y - 0.2, annex_size[2] / 2 + 0.2))
+    pieces.append(downpipe)
+    mast_location = (annex_center[0] - 2.2, annex_center[1] + 1.2)
+    pieces.append(add_primitive("cylinder", collection, trim, vertices=12, radius=0.04, depth=3.4, location=(*mast_location, roof_top + 1.7)))
+    for bar_height, bar_length in ((2.6, 1.3), (3.0, 0.9)):
+        bar = add_primitive("cylinder", collection, trim, vertices=8, radius=0.018, depth=bar_length, location=(*mast_location, roof_top + bar_height))
+        bar.rotation_euler = (0.0, math.pi / 2, 0.4)
+        pieces.append(bar)
+    dish = add_primitive("sphere", collection, telescope_paint, segments=32, ring_count=16, radius=0.55, location=(annex_center[0] + 2.6, annex_center[1] + 1.4, roof_top + 0.55))
+    dish.scale = (1.0, 0.35, 1.0)
+    dish.rotation_euler = (0.0, 0.0, 0.5)
+    pieces.append(dish)
+    rail_side = door_x + 1.05
+    for post_index in range(3):
+        post_y = front_y - 0.35 - post_index * 0.55
+        pieces.append(add_primitive("cylinder", collection, trim, vertices=10, radius=0.025, depth=0.95, location=(rail_side, post_y, 0.85 - post_index * 0.18)))
+    handrail = add_primitive("cylinder", collection, trim, vertices=10, radius=0.025, depth=1.25, location=(rail_side, front_y - 0.9, 1.15))
+    handrail.rotation_euler = (math.radians(90.0 - 18.0), 0.0, 0.0)
+    pieces.append(handrail)
+    for window_x in (-7.4, -4.9):
+        sill = add_primitive("cube", collection, concrete, size=1.0, location=(window_x, front_y - 0.12, 1.78))
+        sill.scale = (1.35, 0.3, 0.09)
+        pieces.append(sill)
     for piece in pieces:
         piece.parent = root
+        if piece.name == "dome":
+            continue
+        if tuple(piece.scale) != (1.0, 1.0, 1.0):
+            piece.data.transform(Matrix.Diagonal((*piece.scale, 1.0)))
+            piece.scale = (1.0, 1.0, 1.0)
+        bevel = piece.modifiers.new("worn_edges", "BEVEL")
+        bevel.width = 0.03
+        bevel.segments = 3
+        bevel.limit_method = "ANGLE"
+        bevel.harden_normals = False
     interior_light = bpy.data.lights.new("dome_light", "POINT")
     interior_light.energy = 900.0 if STATE["dome_open"] else 0.0
     interior_light.color = (1.0, 0.62, 0.32)
@@ -807,17 +947,76 @@ def build_vegetation(near, far):
     big_firs = import_asset_collection("big_firs", ["fir_tree_01"], library, pass_index=4)
     light_firs = import_asset_collection("light_firs", ["fir_tree_01", "fir_sapling_medium"], library, pass_index=4,
                                          keep_objects=("fir_tree_01_c", "fir_sapling_medium"))
+    broadleaf = import_asset_collection("broadleaf", ["island_tree_01", "island_tree_02", "tree_small_02"], library, pass_index=4)
+    saplings = import_asset_collection("saplings", ["fir_sapling", "pine_sapling_small", "fir_sapling_medium"], library, pass_index=5)
     grass = import_asset_collection("grass", ["grass_medium_01", "grass_medium_02"], library, pass_index=3)
-    shrubs = import_asset_collection("shrubs", ["shrub_02"], library, pass_index=5)
-    rocks = import_asset_collection("rocks", ["boulder_01", "namaqualand_boulder_02", "namaqualand_boulder_05", "rock_moss_set_01"], library, pass_index=11)
-    add_scatter(near, "near_trees", big_firs, "trees", 1.0 / 70.0, (0.6, 1.15), 7, sink_meters=0.2)
-    add_scatter(near, "near_grass", grass, "grass", 28.0, (1.3, 2.6), 13)
-    add_scatter(near, "near_shrubs", shrubs, "shrubs", 0.05, (0.5, 0.95), 19, sink_meters=0.15)
-    add_scatter(near, "near_rocks", rocks, "rocks", 0.004, (0.3, 0.9), 23, sink_meters=0.25)
+    flowers = import_asset_collection("flowers", ["dandelion_01", "celandine_01"], library, pass_index=3)
+    shrubs = import_asset_collection("shrubs", ["shrub_02", "shrub_03", "shrub_04", "fern_02"], library, pass_index=5)
+    rocks = import_asset_collection("rocks", ["boulder_01", "namaqualand_boulder_02", "namaqualand_boulder_03", "namaqualand_boulder_05",
+                                              "rock_moss_set_01", "rock_moss_set_02"], library, pass_index=11)
+    pebbles = import_asset_collection("pebbles", ["stone_01"], library, pass_index=11)
+    deadwood = import_asset_collection("deadwood", ["dead_tree_trunk", "tree_stump_01", "dry_branches_medium_01"], library, pass_index=11)
+    add_scatter(near, "near_trees", big_firs, "trees", 1.0 / 60.0, (0.55, 1.2), 7, sink_meters=0.2)
+    add_scatter(near, "near_broadleaf", broadleaf, "broadleaf", 1.0 / 45.0, (1.4, 2.6), 41, sink_meters=0.2)
+    add_scatter(near, "meadow_trees", broadleaf, "meadow_trees", 1.0 / 900.0, (1.6, 2.8), 43, sink_meters=0.2)
+    add_scatter(near, "edge_saplings", saplings, "edge", 0.06, (1.0, 2.2), 47, sink_meters=0.05)
+    add_scatter(near, "near_grass", grass, "grass", 30.0, (1.3, 2.7), 13)
+    add_scatter(near, "near_flowers", flowers, "flowers", 3.0, (1.6, 2.8), 53)
+    add_scatter(near, "near_shrubs", shrubs, "shrubs", 0.09, (0.8, 2.4), 19, sink_meters=0.1)
+    add_scatter(near, "edge_shrubs", shrubs, "edge", 0.25, (1.2, 3.2), 59, sink_meters=0.1)
+    add_scatter(near, "near_rocks", rocks, "rocks", 0.004, (0.3, 1.1), 23, sink_meters=0.3)
+    add_scatter(near, "path_pebbles", pebbles, "pebbles", 0.35, (1.2, 2.6), 61, sink_meters=0.03)
+    add_scatter(near, "deadwood", deadwood, "deadwood", 0.006, (0.8, 1.3), 67, sink_meters=0.05)
     add_scatter(far, "far_trees", light_firs, "trees", 1.0 / 170.0, (0.9, 1.6), 31, sink_meters=0.5)
 
 
 def build_world(state_name):
+    if "hdri" in STATE:
+        return build_photographed_sky(state_name)
+    return build_procedural_sky(state_name)
+
+
+def build_photographed_sky(state_name):
+    """Pure-sky HDRI turned so its sun sits at STATE sun_rotation (degrees from +Y toward +X)"""
+    world = bpy.data.worlds.new(state_name)
+    bpy.context.scene.world = world
+    tree = world.node_tree
+    tree.nodes.clear()
+    output = tree.nodes.new("ShaderNodeOutputWorld")
+    background = tree.nodes.new("ShaderNodeBackground")
+    tree.links.new(background.outputs["Background"], output.inputs["Surface"])
+    coordinates = tree.nodes.new("ShaderNodeTexCoord")
+    mapping = tree.nodes.new("ShaderNodeMapping")
+    mapping.vector_type = "POINT"
+    tree.links.new(coordinates.outputs["Generated"], mapping.inputs["Vector"])
+    sun_texture_u, sun_elevation_degrees = HDRI_SUN[STATE["hdri"]]
+    native_angle = math.pi - 2.0 * math.pi * sun_texture_u
+    native_azimuth_degrees = math.degrees(math.atan2(math.cos(native_angle), math.sin(native_angle)))
+    mapping.inputs["Rotation"].default_value = (0.0, 0.0, math.radians(STATE["sun_rotation"] - native_azimuth_degrees))
+    environment = tree.nodes.new("ShaderNodeTexEnvironment")
+    environment.image = bpy.data.images.load(str(max(HDRI_FOLDER.glob(STATE["hdri"] + "_*.hdr"), key=lambda path: path.stat().st_size)))
+    environment.interpolation = "Cubic"
+    tree.links.new(mapping.outputs["Vector"], environment.inputs["Vector"])
+    sky_color = environment.outputs["Color"]
+    if STATE.get("sky_saturation", 1.0) != 1.0:
+        sky_color = hue_saturation(tree, sky_color, saturation=STATE["sky_saturation"])
+    if "sky_tint" in STATE:
+        sky_color = mix_color(tree, 1.0, sky_color, (*STATE["sky_tint"], 1.0))
+        sky_color.node.blend_type = "MULTIPLY"
+    tree.links.new(sky_color, background.inputs["Color"])
+    background.inputs["Strength"].default_value = STATE["sky_strength"]
+    world.cycles.sampling_method = "MANUAL"
+    world.cycles.sample_map_resolution = 4096
+    world.mist_settings.start = 60.0
+    world.mist_settings.depth = 9000.0
+    world.mist_settings.falloff = "LINEAR"
+    elevation = math.radians(sun_elevation_degrees)
+    rotation = math.radians(STATE["sun_rotation"])
+    log(f"sky {STATE['hdri']} turned {STATE['sun_rotation'] - native_azimuth_degrees:.1f} degrees")
+    return Vector((math.sin(rotation) * math.cos(elevation), math.cos(rotation) * math.cos(elevation), math.sin(elevation)))
+
+
+def build_procedural_sky(state_name):
     world = bpy.data.worlds.new(state_name)
     bpy.context.scene.world = world
     tree = world.node_tree
@@ -899,6 +1098,8 @@ def build_world(state_name):
 
 
 def build_sun(sun_direction):
+    if STATE["sun_strength"] <= 0.0:
+        return None
     light = bpy.data.lights.new("sun", "SUN")
     light.energy = STATE["sun_strength"]
     light.color = STATE["sun_color"]

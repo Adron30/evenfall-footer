@@ -12,13 +12,28 @@ MODELS = {
     "pine_tree_01": "1k", "fir_tree_01": "1k", "fir_sapling_medium": "1k",
     "grass_medium_01": "1k", "grass_medium_02": "1k", "shrub_02": "1k",
     "boulder_01": "1k", "namaqualand_boulder_02": "1k", "namaqualand_boulder_05": "1k", "rock_moss_set_01": "1k",
+    "island_tree_01": "1k", "island_tree_02": "1k", "tree_small_02": "1k", "pine_sapling_small": "1k", "fir_sapling": "1k",
+    "shrub_01": "1k", "shrub_03": "1k", "shrub_04": "1k", "fern_02": "1k", "dandelion_01": "1k", "celandine_01": "1k",
+    "grass_bermuda_01": "1k", "dead_tree_trunk": "1k", "tree_stump_01": "1k", "rock_moss_set_02": "1k", "stone_01": "1k",
+    "rock_07": "1k", "namaqualand_boulder_03": "1k", "dry_branches_medium_01": "1k",
 }
 TEXTURES = {
     "sparse_grass": ("Diffuse", "nor_gl", "Rough"),
     "rocky_trail": ("Diffuse", "nor_gl", "Rough"),
     "aerial_grass_rock": ("Diffuse", "nor_gl", "Rough"),
     "plastered_wall_02": ("Diffuse", "nor_gl", "Rough"),
+    "forest_ground_04": ("Diffuse", "nor_gl", "Rough"),
+    "brown_mud_leaves_01": ("Diffuse", "nor_gl", "Rough"),
+    "grass_path_2": ("Diffuse", "nor_gl", "Rough"),
+    "rocky_terrain_02": ("Diffuse", "nor_gl", "Rough"),
+    "white_plaster_rough_02": ("Diffuse", "nor_gl", "Rough"),
+    "rusty_painted_metal": ("Diffuse", "nor_gl", "Rough"),
+    "stone_wall_04": ("Diffuse", "nor_gl", "Rough"),
+    "roof_slates_02": ("Diffuse", "nor_gl", "Rough"),
+    "concrete_moss": ("Diffuse", "nor_gl", "Rough"),
 }
+# cielos fotografiados (pure sky: sin suelo), uno por estado
+HDRIS = {"kloofendal_48d_partly_cloudy_puresky": "16k", "table_mountain_1_puresky": "16k", "qwantani_night_puresky": "16k"}
 
 
 def fetch_json(url):
@@ -36,6 +51,9 @@ def download(url, destination):
 
 
 def main():
+    for hdri_name, resolution in HDRIS.items():
+        url = fetch_json(f"https://api.polyhaven.com/files/{hdri_name}")["hdri"][resolution]["hdr"]["url"]
+        download(url, ASSET_FOLDER / "hdri" / pathlib.Path(url).name)
     for model_name, resolution in MODELS.items():
         gltf_entry = fetch_json(f"https://api.polyhaven.com/files/{model_name}")["gltf"][resolution]["gltf"]
         model_folder = ASSET_FOLDER / model_name
