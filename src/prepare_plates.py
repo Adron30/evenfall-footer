@@ -2,7 +2,7 @@
 y saca las máscaras que usa el shader (profundidad, cielo, hierba, río, cúpula) y los puntos del camino para las antorchas
 
 Run: ~/.hermes/cache/scratch/mfluxenv/bin/python prepare_plates.py   (después de make_depth.py)
-Sale en web/: dusk.jpg, night.jpg, open.jpg, masks.png (R profundidad, G cielo, B hierba), details.png (R río, G cúpula), scene.json
+Sale en web_painted/: dusk.jpg, night.jpg, open.jpg, masks.png (R profundidad, G cielo, B hierba), details.png (R río, G cúpula), scene.json
 """
 import json
 import pathlib
@@ -12,7 +12,7 @@ import numpy
 
 PROJECT_FOLDER = pathlib.Path(__file__).resolve().parent.parent
 PLATES_FOLDER = PROJECT_FOLDER / "plates"
-WEB_FOLDER = PROJECT_FOLDER / "web"
+WEB_FOLDER = PROJECT_FOLDER / "web_painted"
 SKY_EXTENSION_ROWS = 440          # cielo añadido arriba para poder bajar el observatorio y dejar sitio al texto
 CLEAN_SKY_ROWS = 260              # filas de arriba de dusk.png sin cúpula ni nubes
 OPEN_DOME_BOX = (1040, 90, 1620, 640)   # x0, y0, x1, y1 en píxeles de dusk.png donde puede cambiar la cúpula abierta

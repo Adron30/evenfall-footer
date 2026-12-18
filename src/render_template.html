@@ -1,0 +1,455 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Evenfall Observatory</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,300;6..72,400&family=Figtree:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --ink: #17213a;
+    --ink-muted: rgba(23, 33, 58, .72);
+    --rule: rgba(23, 33, 58, .25);
+    --shade: rgba(255, 255, 255, .0);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { background: #0b1020; }
+  body { font-family: Figtree, system-ui, sans-serif; color: var(--ink); -webkit-font-smoothing: antialiased; }
+
+  /* la escena está fija detrás de toda la página: al bajar pasa de día a atardecer y a noche */
+  .scene, .scene-life { position: fixed; inset: 0; width: 100vw; height: 100lvh; display: block; pointer-events: none; }
+  .scene { z-index: -3; background: #9fb8d6; }
+  .scene-life { z-index: -2; }
+  .scene-shade { position: fixed; inset: 0 0 auto; height: 60lvh; z-index: -1; pointer-events: none; background: linear-gradient(var(--shade), transparent); }
+
+  .page-padding { padding-left: clamp(24px, 4.6vw, 72px); padding-right: clamp(24px, 4.6vw, 72px); }
+  .top-bar { display: flex; justify-content: space-between; align-items: center; padding-top: 26px; font-size: 14px; }
+  .top-bar nav { display: flex; gap: 26px; }
+  .brand { display: inline-flex; align-items: center; gap: 12px; font-family: Newsreader, serif; font-size: 22px; color: var(--ink); text-decoration: none; }
+  .brand svg { width: 26px; height: 26px; }
+
+  section { min-height: 100lvh; }
+  .hero { padding-top: clamp(40px, 8vh, 96px); }
+  .eyebrow { font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-muted); }
+  .headline {
+    font-family: Newsreader, serif; font-weight: 300; font-size: clamp(42px, 5vw, 80px);
+    line-height: 1.02; letter-spacing: -.014em; margin-top: 18px; max-width: 13ch; text-wrap: balance;
+  }
+  .lede { margin-top: 22px; max-width: 46ch; font-size: 17px; line-height: 1.5; color: var(--ink-muted); }
+
+  .story { padding-top: 22vh; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 40px; align-content: start; }
+  .story h3 { font-family: Newsreader, serif; font-weight: 400; font-size: 26px; margin-bottom: 10px; }
+  .story p { font-size: 15px; line-height: 1.55; color: var(--ink-muted); }
+
+  .footer { min-height: 100lvh; position: relative; padding-top: clamp(28px, 6vh, 64px); display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 48px; align-content: start; }
+  .footer .headline { font-size: clamp(42px, 4.7vw, 78px); margin-top: 0; }
+  .next-open { margin-top: 30px; font-size: 15px; color: var(--ink-muted); }
+  a { color: var(--ink); }
+  .next-open a, .footer-links a, .top-bar a {
+    color: var(--ink); text-decoration: none;
+    background: linear-gradient(currentColor, currentColor) 0 100% / 0 1px no-repeat;
+    padding-bottom: 2px; transition: background-size .35s ease;
+  }
+  .next-open a { background-size: 100% 1px; }
+  .next-open a:hover { background-size: 0 1px; background-position: 100% 100%; }
+  .top-bar a:hover, .footer-links a:hover { background-size: 100% 1px; }
+
+  .schedule { list-style: none; border-top: 1px solid var(--rule); }
+  .schedule li { display: grid; grid-template-columns: 1.35fr 1.4fr auto; align-items: baseline; padding: 15px 0; border-bottom: 1px solid var(--rule); font-size: 15px; }
+  .schedule .day { font-family: Newsreader, serif; font-size: 19px; }
+  .schedule .session { color: var(--ink-muted); }
+  .schedule time { font-variant-numeric: tabular-nums; }
+  .schedule li.is-next .day::after { content: "next"; margin-left: 10px; font-family: Figtree, sans-serif; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: #ffb48a; }
+  .footer-links { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 24px; margin-top: 30px; list-style: none; font-size: 14px; }
+  .footer-links a { color: var(--ink-muted); }
+  .legal { position: absolute; left: clamp(24px, 4.6vw, 72px); right: clamp(24px, 4.6vw, 72px); bottom: 22px; display: flex; justify-content: space-between; font-size: 12px; color: var(--ink-muted); }
+  a:focus-visible { outline: 2px solid #ffb48a; outline-offset: 4px; border-radius: 2px; }
+
+  @media (max-width: 860px) {
+    .top-bar nav { display: none; }
+    .story { grid-template-columns: 1fr; gap: 26px; padding-top: 12vh; }
+    .footer { grid-template-columns: 1fr; gap: 30px; }
+    .footer-links { margin-bottom: 62lvh; }
+  }
+</style>
+</head>
+<body>
+<canvas class="scene" aria-hidden="true"></canvas>
+<canvas class="scene-life" aria-hidden="true"></canvas>
+<div class="scene-shade" aria-hidden="true"></div>
+
+<header class="top-bar page-padding">
+  <a class="brand" href="#">
+    <svg viewBox="0 0 26 26" fill="none" aria-hidden="true">
+      <path d="M4 15a9 9 0 0 1 18 0z" fill="currentColor"/>
+      <path d="M12 6.2h2V15h-2z" fill="#8aa0c8"/>
+      <rect x="5" y="16.5" width="16" height="6" rx=".6" fill="currentColor"/>
+    </svg>
+    Evenfall
+  </a>
+  <nav><a href="#">Visit</a><a href="#">Night school</a><a href="#">The refractor</a></nav>
+</header>
+
+<main>
+  <section class="hero page-padding">
+    <p class="eyebrow">Public observatory · since 1898</p>
+    <h1 class="headline">A small dome on the hill above the river.</h1>
+    <p class="lede">Volunteers open the shutter a few evenings a week. Walk up the lit path, wait for your eyes to adjust, and look.</p>
+  </section>
+
+  <section class="story page-padding">
+    <div><h3>Walk up at dusk</h3><p>The path is twenty minutes from the river car park. Torches are lit along it from sunset.</p></div>
+    <div><h3>Let the light go</h3><p>We keep the hilltop dark. Phones on red, headlights off at the gate.</p></div>
+    <div><h3>Then the dome opens</h3><p>The 1898 refractor still tracks by clockwork. Saturn, the Moon, and whatever the sky gives us.</p></div>
+  </section>
+
+  <footer class="footer page-padding">
+    <div>
+      <h2 class="headline">The dome opens<br>when the light goes.</h2>
+      <p class="next-open"><span data-next-open>Next open on Thursday, doors at 18:30.</span> <a href="#">Book a place</a></p>
+    </div>
+    <div>
+      <ul class="schedule">
+        <li data-days="4,5" data-time="18:30"><span class="day">Thursday, Friday</span><span class="session">Family hour</span><time>18:30</time></li>
+        <li data-days="6" data-time="20:00"><span class="day">Saturday</span><span class="session">Deep sky</span><time>20:00</time></li>
+        <li data-days="0" data-time="19:00"><span class="day">Sunday</span><span class="session">Moon and planets</span><time>19:00</time></li>
+      </ul>
+      <ul class="footer-links">
+        <li><a href="#">Getting here</a></li>
+        <li><a href="#">The 1898 refractor</a></li>
+        <li><a href="#">What to wear</a></li>
+        <li><a href="#">Night school</a></li>
+        <li><a href="#">Step-free access</a></li>
+        <li><a href="#">Volunteer</a></li>
+      </ul>
+    </div>
+    <div class="legal"><span>© Evenfall Observatory</span><span>Lights out at the gate, please</span></div>
+  </footer>
+</main>
+
+<script>
+// los renders van incrustados (build.py) para que WebGL pueda leerlos también abriendo el archivo con file://
+const ASSETS = /*ASSETS*/{};
+const SCENE = /*SCENE*/{};
+</script>
+<script>
+// ---------------------------------------------------------------- próxima sesión según el día de hoy
+(function showNextOpening() {
+  const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const rows = [...document.querySelectorAll('.schedule li')];
+  const now = new Date();
+  let best = null;
+  for (let daysAhead = 0; daysAhead < 7 && !best; daysAhead++) {
+    const weekday = (now.getDay() + daysAhead) % 7;
+    for (const row of rows) {
+      if (!row.dataset.days.split(',').map(Number).includes(weekday)) continue;
+      const [hours, minutes] = row.dataset.time.split(':').map(Number);
+      if (daysAhead === 0 && hours * 60 + minutes <= now.getHours() * 60 + now.getMinutes()) continue;
+      best = { row, daysAhead, weekday, time: row.dataset.time };
+    }
+  }
+  if (!best) return;
+  best.row.classList.add('is-next');
+  const when = best.daysAhead === 0 ? 'Open tonight' : best.daysAhead === 1 ? 'Next open tomorrow' : `Next open on ${dayNames[best.weekday]}`;
+  document.querySelector('[data-next-open]').textContent = `${when}, doors at ${best.time}.`;
+})();
+
+function clamp(value, minimum = 0, maximum = 1) { return Math.min(maximum, Math.max(minimum, value)); }
+function smoothstep(edgeStart, edgeEnd, value) { const progress = clamp((value - edgeStart) / (edgeEnd - edgeStart)); return progress * progress * (3 - 2 * progress); }
+function mixNumbers(start, end, amount) { return start + (end - start) * amount; }
+function seededRandom(seed) { let state = seed % 2147483647; return () => (state = state * 16807 % 2147483647) / 2147483647; }
+function loadImage(source) { return new Promise((resolve, reject) => { const image = new Image(); image.onload = () => resolve(image); image.onerror = reject; image.src = source; }); }
+
+const sceneCanvas = document.querySelector('.scene');
+const lifeCanvas = document.querySelector('.scene-life');
+const life = lifeCanvas.getContext('2d');
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const searchParameters = new URLSearchParams(location.search);
+// ?time=0 día, 1 atardecer, 2 noche (fija la hora y no sigue el scroll)
+const forcedTime = searchParameters.has('time') ? Number(searchParameters.get('time')) : null;
+
+// ---------------------------------------------------------------- WebGL: los tres renders con su profundidad
+const gl = sceneCanvas.getContext('webgl', { premultipliedAlpha: false, antialias: false });
+
+const VERTEX_SHADER = `
+attribute vec2 corner;
+varying vec2 screenPosition;
+uniform vec2 viewportPixels;
+void main() {
+  screenPosition = (corner * .5 + .5) * viewportPixels;
+  screenPosition.y = viewportPixels.y - screenPosition.y;
+  gl_Position = vec4(corner, 0., 1.);
+}`;
+
+const FRAGMENT_SHADER = `
+precision highp float;
+varying vec2 screenPosition;
+uniform sampler2D dayPlate, duskPlate, nightPlate, masks;
+uniform vec2 platePixels;
+uniform float plateScale;
+uniform vec2 plateOffset;
+uniform vec2 parallaxPixels;
+uniform float timeOfDay, seconds;
+
+float hash(vec2 point) { return fract(sin(dot(point, vec2(127.1, 311.7))) * 43758.5453); }
+float noise(vec2 point) {
+  vec2 cell = floor(point), fraction = fract(point);
+  vec2 eased = fraction * fraction * (3. - 2. * fraction);
+  return mix(mix(hash(cell), hash(cell + vec2(1, 0)), eased.x), mix(hash(cell + vec2(0, 1)), hash(cell + vec2(1, 1)), eased.x), eased.y);
+}
+
+void main() {
+  // de píxel de pantalla a píxel del render; el parallax mueve más lo cercano (R = cercanía real del Z pass)
+  vec2 basePlate = (screenPosition - plateOffset) / plateScale;
+  vec2 plate = basePlate;
+  for (int step = 0; step < 4; step++) {
+    float nearness = texture2D(masks, plate / platePixels).r;
+    plate = basePlate - parallaxPixels * (nearness - .15) / plateScale;
+  }
+  vec4 maskValues = texture2D(masks, plate / platePixels);
+  float sky = maskValues.g, foliage = maskValues.b, river = maskValues.a;
+
+  // viento: la hierba y las copas se mecen con rachas que recorren la ladera
+  float gust = .55 + .45 * sin(seconds * .45 + plate.x * .003);
+  float sway = sin(plate.x * .019 - seconds * 1.5 + sin(plate.y * .011 + seconds * .5) * 2.2) + .5 * sin(plate.x * .06 - seconds * 2.6);
+  plate.x += foliage * sway * gust * 1.3;
+
+  vec2 uv = clamp(plate / platePixels, vec2(.0005), vec2(.9995));
+  vec3 day = texture2D(dayPlate, uv).rgb;
+  vec3 dusk = texture2D(duskPlate, uv).rgb;
+  vec3 night = texture2D(nightPlate, uv).rgb;
+
+  // estrellas que titilan: lo que sobresale de sus vecinas en el cielo de noche
+  vec2 texel = 1. / platePixels;
+  vec3 neighbours = (texture2D(nightPlate, uv + vec2(2, 0) * texel).rgb + texture2D(nightPlate, uv - vec2(2, 0) * texel).rgb +
+                     texture2D(nightPlate, uv + vec2(0, 2) * texel).rgb + texture2D(nightPlate, uv - vec2(0, 2) * texel).rgb) * .25;
+  float twinkle = noise(plate * .06 + seconds * 1.4) * 1.2 - .4;
+  night += max(night - neighbours, 0.) * twinkle * sky;
+
+  // brillos que corren por el río
+  float ripples = pow(noise(plate * vec2(.08, .5) + vec2(seconds * .6, seconds * .12)), 7.) * river;
+
+  // día → atardecer → noche; el cielo cambia un poco antes que el suelo, como en un anochecer real
+  float skyTime = clamp(timeOfDay + sky * .12, 0., 2.);
+  vec3 color = skyTime < 1. ? mix(day, dusk, smoothstep(0., 1., skyTime)) : mix(dusk, night, smoothstep(0., 1., skyTime - 1.));
+  color += ripples * mix(vec3(.5, .55, .6), vec3(.25, .3, .45), clamp(timeOfDay - 1., 0., 1.));
+  gl_FragColor = vec4(color, 1.);
+}`;
+
+function compileProgram() {
+  const program = gl.createProgram();
+  for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX_SHADER], [gl.FRAGMENT_SHADER, FRAGMENT_SHADER]]) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source); gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
+    gl.attachShader(program, shader);
+  }
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+  return program;
+}
+
+function uploadTexture(image, unit, withAlpha) {
+  const texture = gl.createTexture();
+  const format = withAlpha ? gl.RGBA : gl.RGB;
+  gl.activeTexture(gl.TEXTURE0 + unit);
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+  gl.texImage2D(gl.TEXTURE_2D, 0, format, format, gl.UNSIGNED_BYTE, image);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+}
+
+// ---------------------------------------------------------------- encuadre: el render cubre la pantalla, el observatorio a la derecha
+let placement = null, deviceScale = 1;
+function computePlacement() {
+  const width = innerWidth, height = sceneCanvas.getBoundingClientRect().height;
+  const parallaxMargin = 1.06;
+  const plateScale = Math.max(width / SCENE.plateWidth, height / SCENE.plateHeight) * parallaxMargin;
+  const [domeX] = SCENE.domeTop;
+  const domeScreenX = width > 860 ? width * .7 : width * .62;
+  const offsetX = clamp(domeScreenX - domeX * plateScale, width - SCENE.plateWidth * plateScale, 0);
+  // abajo se ve el camino entero; lo que sobra sale por arriba (es cielo)
+  const offsetY = height - SCENE.plateHeight * plateScale + (parallaxMargin - 1) * .5 * height;
+  return { width, height, plateScale, offsetX, offsetY };
+}
+function plateToScreen(plateX, plateY, nearness, parallax) {
+  return [placement.offsetX + plateX * placement.plateScale + parallax[0] * (nearness - .15), placement.offsetY + plateY * placement.plateScale + parallax[1] * (nearness - .15)];
+}
+
+// ---------------------------------------------------------------- vida encima: parpadeo de antorchas, pájaros, estrella fugaz
+function paintTorchFlicker(seconds, timeOfDay, parallax) {
+  const glow = smoothstep(1.45, 2, timeOfDay);
+  if (glow < .01) return;
+  life.globalCompositeOperation = 'lighter';
+  SCENE.torches.forEach(([plateX, plateY, nearness], index) => {
+    const [x, y] = plateToScreen(plateX, plateY, nearness, parallax);
+    const flicker = reduceMotion ? .5 : .5 + .5 * Math.sin(seconds * 9 + index * 1.7) * Math.sin(seconds * 5.3 + index * 2.9);
+    const radius = Math.max(6, placement.plateScale * (14 + nearness * 40));
+    const halo = life.createRadialGradient(x, y, 0, x, y, radius);
+    halo.addColorStop(0, `rgba(255, 170, 90, ${.22 * glow * flicker})`); halo.addColorStop(1, 'rgba(255, 90, 30, 0)');
+    life.fillStyle = halo; life.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+  });
+  life.globalCompositeOperation = 'source-over';
+}
+
+const flocks = [
+  { birds: 9, scale: 1, speed: .014, start: .62, heightFraction: .13, phase: 0 },
+  { birds: 5, scale: .62, speed: .01, start: .2, heightFraction: .19, phase: 2.1 }
+];
+function paintBirds(seconds, timeOfDay) {
+  const alpha = (1 - smoothstep(1.1, 1.6, timeOfDay)) * .75;
+  if (alpha < .02) return;
+  const { width, height } = placement;
+  life.strokeStyle = `rgba(25, 25, 35, ${alpha})`; life.lineCap = 'round';
+  for (const flock of flocks) {
+    const span = width * 1.4;
+    const flockX = width * 1.2 - ((flock.start * span + (reduceMotion ? 0 : seconds * flock.speed * width)) % span);
+    const flockY = height * flock.heightFraction + Math.sin(seconds * .25 + flock.phase) * height * .015;
+    const birdSize = Math.max(3, width * .003) * flock.scale;
+    for (let index = 0; index < flock.birds; index++) {
+      const rank = Math.ceil(index / 2), side = index % 2 ? 1 : -1;
+      const birdX = flockX + rank * birdSize * 4.2 + Math.sin(index * 3.1 + seconds * .7) * birdSize * .8;
+      const birdY = flockY + side * rank * birdSize * 1.7 + Math.cos(index * 1.7 + seconds * .5) * birdSize * .6;
+      const flap = reduceMotion ? .3 : Math.sin(seconds * 8 + index * 1.3);
+      life.lineWidth = Math.max(1, birdSize * .28);
+      life.beginPath();
+      life.moveTo(birdX - birdSize, birdY - flap * birdSize * .55);
+      life.quadraticCurveTo(birdX - birdSize * .4, birdY - birdSize * .3 - flap * birdSize * .3, birdX, birdY);
+      life.quadraticCurveTo(birdX + birdSize * .4, birdY - birdSize * .3 - flap * birdSize * .3, birdX + birdSize, birdY - flap * birdSize * .55);
+      life.stroke();
+    }
+  }
+}
+
+let shootingStar = null, nextShootingStarTime = 8;
+const starRandom = seededRandom(2024);
+function paintShootingStar(seconds, timeOfDay) {
+  const night = smoothstep(1.7, 2, timeOfDay);
+  if (reduceMotion || night < .05) return;
+  const { width, height } = placement;
+  if (shootingStar && seconds < shootingStar.start) shootingStar = null;
+  if (!shootingStar && seconds > nextShootingStarTime) {
+    shootingStar = { start: seconds, x: width * (.35 + starRandom() * .3), y: height * (.1 + starRandom() * .15), length: width * (.06 + starRandom() * .04), travel: width * .16 };
+  }
+  if (!shootingStar) return;
+  const progress = (seconds - shootingStar.start) / .85;
+  if (progress > 1) { shootingStar = null; nextShootingStarTime = seconds + 5 + starRandom() * 7; return; }
+  const angle = Math.PI * .86;
+  const headX = shootingStar.x + Math.cos(angle) * shootingStar.travel * progress, headY = shootingStar.y + Math.sin(angle) * shootingStar.travel * progress;
+  const tailX = headX - Math.cos(angle) * shootingStar.length, tailY = headY - Math.sin(angle) * shootingStar.length;
+  const trail = life.createLinearGradient(tailX, tailY, headX, headY);
+  trail.addColorStop(0, 'rgba(220, 230, 255, 0)'); trail.addColorStop(1, `rgba(245, 248, 255, ${Math.sin(progress * Math.PI) * night})`);
+  life.strokeStyle = trail; life.lineWidth = 1.5; life.lineCap = 'round';
+  life.beginPath(); life.moveTo(tailX, tailY); life.lineTo(headX, headY); life.stroke();
+}
+
+// ---------------------------------------------------------------- texto: tinta oscura de día, clara de noche
+const INK_DAY = [23, 33, 58], INK_NIGHT = [246, 243, 255];
+function paintInk(timeOfDay) {
+  const amount = smoothstep(1.2, 1.65, timeOfDay);
+  const [red, green, blue] = INK_DAY.map((channel, index) => Math.round(mixNumbers(channel, INK_NIGHT[index], amount)));
+  const root = document.documentElement.style;
+  root.setProperty('--ink', `rgb(${red}, ${green}, ${blue})`);
+  root.setProperty('--ink-muted', `rgba(${red}, ${green}, ${blue}, .74)`);
+  root.setProperty('--rule', `rgba(${red}, ${green}, ${blue}, .28)`);
+  // de noche, una sombra suave arriba para que el texto claro se lea sobre la Vía Láctea
+  root.setProperty('--shade', `rgba(4, 6, 18, ${(.42 * smoothstep(1.2, 2, timeOfDay)).toFixed(3)})`);
+}
+
+// ---------------------------------------------------------------- bucle
+let program, uniforms, displayedTime = forcedTime ?? 0, recording = false, startTime = performance.now();
+let pointerTarget = [0, 0], pointerSmoothed = [0, 0];
+
+function scrollProgress() {
+  const scrollable = document.documentElement.scrollHeight - innerHeight;
+  return scrollable > 0 ? clamp(scrollY / scrollable) : 0;
+}
+function targetTime() {
+  if (forcedTime !== null) return clamp(forcedTime, 0, 2);
+  // primer tercio de día, atardecer a media página, noche al llegar al footer
+  return 2 * smoothstep(.08, .92, scrollProgress());
+}
+
+function resize() {
+  placement = computePlacement();
+  deviceScale = Math.min(devicePixelRatio || 1, 2);
+  for (const canvas of [sceneCanvas, lifeCanvas]) { canvas.width = Math.round(placement.width * deviceScale); canvas.height = Math.round(placement.height * deviceScale); }
+  gl.viewport(0, 0, sceneCanvas.width, sceneCanvas.height);
+}
+
+function paintScene(seconds) {
+  const timeOfDay = displayedTime;
+  // al bajar, la cámara "sube" un poco: lo cercano se desplaza más que el valle
+  const scrollLift = (forcedTime !== null ? forcedTime / 2 : scrollProgress()) - .5;
+  const parallax = [pointerSmoothed[0] * placement.width * .012, -scrollLift * placement.height * .04 + pointerSmoothed[1] * placement.height * .01];
+  gl.uniform2f(uniforms.viewportPixels, placement.width, placement.height);
+  gl.uniform1f(uniforms.plateScale, placement.plateScale);
+  gl.uniform2f(uniforms.plateOffset, placement.offsetX, placement.offsetY);
+  gl.uniform2f(uniforms.parallaxPixels, parallax[0], parallax[1]);
+  gl.uniform1f(uniforms.timeOfDay, timeOfDay);
+  gl.uniform1f(uniforms.seconds, reduceMotion ? 0 : seconds);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+  life.setTransform(deviceScale, 0, 0, deviceScale, 0, 0);
+  life.clearRect(0, 0, placement.width, placement.height);
+  paintBirds(seconds, timeOfDay);
+  paintShootingStar(seconds, timeOfDay);
+  paintTorchFlicker(seconds, timeOfDay, parallax);
+  paintInk(timeOfDay);
+}
+
+function stepSmoothing() {
+  displayedTime += (targetTime() - displayedTime) * (reduceMotion ? 1 : .07);
+  pointerSmoothed = pointerSmoothed.map((value, index) => value + (pointerTarget[index] - value) * .04);
+}
+function frame(now) {
+  if (recording) return;
+  stepSmoothing();
+  paintScene((now - startTime) / 1000 + 6);
+  requestAnimationFrame(frame);
+}
+// para grabar vídeo fotograma a fotograma: renderAt(segundos, hora 0..2, puntero) pinta ese instante exacto
+window.renderAt = (seconds, timeOfDay, pointer) => {
+  recording = true;
+  if (timeOfDay === undefined) { stepSmoothing(); stepSmoothing(); } else displayedTime = timeOfDay;
+  if (pointer) pointerSmoothed = pointer;
+  paintScene(seconds);
+};
+
+async function start() {
+  const names = ['day', 'dusk', 'night', 'masks'];
+  const images = await Promise.all(names.map(name => loadImage(ASSETS[name])));
+  program = compileProgram();
+  gl.useProgram(program);
+  const buffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  const cornerLocation = gl.getAttribLocation(program, 'corner');
+  gl.enableVertexAttribArray(cornerLocation);
+  gl.vertexAttribPointer(cornerLocation, 2, gl.FLOAT, false, 0, 0);
+  uniforms = Object.fromEntries(['viewportPixels', 'platePixels', 'plateScale', 'plateOffset', 'parallaxPixels', 'timeOfDay', 'seconds',
+    'dayPlate', 'duskPlate', 'nightPlate', 'masks'].map(name => [name, gl.getUniformLocation(program, name)]));
+  images.forEach((image, unit) => uploadTexture(image, unit, names[unit] === 'masks'));
+  ['dayPlate', 'duskPlate', 'nightPlate', 'masks'].forEach((name, unit) => gl.uniform1i(uniforms[name], unit));
+  gl.uniform2f(uniforms.platePixels, SCENE.plateWidth, SCENE.plateHeight);
+
+  resize();
+  frame(performance.now());
+  let resizeTimer;
+  addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(resize, 100); });
+  addEventListener('pointermove', event => {
+    pointerTarget = [event.clientX / innerWidth - .5, event.clientY / innerHeight - .5].map(value => -value * 2);
+  });
+  document.addEventListener('pointerleave', () => { pointerTarget = [0, 0]; });
+  window.sceneReady = true;
+}
+start().catch(error => { console.error(error); window.sceneError = String(error); });
+</script>
+</body>
+</html>

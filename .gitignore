@@ -2,4 +2,7 @@ plates/
 *.mp4
 *.jpg
 !web/*.jpg
+!web_painted/*.jpg
 .DS_Store
+blender/assets/
+blender/renders/

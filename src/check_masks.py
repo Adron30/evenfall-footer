@@ -8,7 +8,7 @@ import pathlib
 import cv2
 import numpy
 
-WEB_FOLDER = pathlib.Path(__file__).resolve().parent.parent / "web"
+WEB_FOLDER = pathlib.Path(__file__).resolve().parent.parent / "web_painted"
 CHECK_FOLDER = pathlib.Path.home() / ".hermes/cache/scratch/footer"
 
 scene = json.loads((WEB_FOLDER / "scene.json").read_text())
