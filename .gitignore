@@ -6,3 +6,4 @@ plates/
 .DS_Store
 blender/assets/
 blender/renders/
+*.exr
