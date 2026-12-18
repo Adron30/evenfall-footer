@@ -328,7 +328,7 @@ function bindFrames(timeOfDay) {
 let placement = null, deviceScale = 1;
 function computePlacement() {
   const width = innerWidth, height = sceneCanvas.getBoundingClientRect().height;
-  const parallaxMargin = 1.06;
+  const parallaxMargin = 1;
   const plateScale = Math.max(width / SCENE.plateWidth, height / SCENE.plateHeight) * parallaxMargin;
   const [domeX] = SCENE.domeTop;
   const domeScreenX = width > 860 ? width * .7 : width * .62;
@@ -444,9 +444,8 @@ function resize() {
 
 function paintScene(seconds) {
   const timeOfDay = displayedTime;
-  // al bajar, la cámara "sube" un poco: lo cercano se desplaza más que el valle
-  const scrollLift = (forcedTime !== null ? forcedTime / 2 : scrollProgress()) - .5;
-  const parallax = [pointerSmoothed[0] * placement.width * .012, -scrollLift * placement.height * .04 + pointerSmoothed[1] * placement.height * .01];
+  // cámara fija, sin parallax: el único movimiento es el del time-lapse
+  const parallax = [0, 0];
   gl.uniform2f(uniforms.viewportPixels, placement.width, placement.height);
   gl.uniform1f(uniforms.plateScale, placement.plateScale);
   gl.uniform2f(uniforms.plateOffset, placement.offsetX, placement.offsetY);
@@ -506,10 +505,6 @@ async function start() {
   frame(performance.now());
   let resizeTimer;
   addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(resize, 100); });
-  addEventListener('pointermove', event => {
-    pointerTarget = [event.clientX / innerWidth - .5, event.clientY / innerHeight - .5].map(value => -value * 2);
-  });
-  document.addEventListener('pointerleave', () => { pointerTarget = [0, 0]; });
   window.sceneReady = true;
 }
 start().catch(error => { console.error(error); window.sceneError = String(error); });
