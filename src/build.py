@@ -1,6 +1,6 @@
 """Joins a template with its images (base64) and scene.json into a single html that also works opened with a double click
 
-index.html  = Blender renders (render_template.html, web/)
+index.html  = Blender time-lapse (render_template.html, web/; the frames stay as files in web/frames/ and load over http)
 painted.html = the earlier painted-plate version (template.html, web_painted/)
 Run: python3 build.py
 """
@@ -11,7 +11,7 @@ import pathlib
 PROJECT_FOLDER = pathlib.Path(__file__).resolve().parent.parent
 MIME_TYPES = {".jpg": "image/jpeg", ".png": "image/png"}
 PAGES = [
-    ("index.html", "render_template.html", "web", {"day": "day.jpg", "dusk": "dusk.jpg", "night": "night.jpg", "masks": "masks.png"}),
+    ("index.html", "render_template.html", "web", {"poster": "poster.jpg", "masks": "masks.png"}),
     ("painted.html", "template.html", "web_painted", {"dusk": "dusk.jpg", "night": "night.jpg", "open": "open.jpg", "masks": "masks.png", "details": "details.png"}),
 ]
 

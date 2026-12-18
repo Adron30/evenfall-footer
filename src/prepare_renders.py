@@ -1,4 +1,4 @@
-"""Turns the Blender renders into the web assets: three JPEG plates, a mask PNG and scene.json
+"""Turns the Blender renders into the web assets: the time-lapse frames (WebP, day to night), a poster JPEG, a mask PNG and scene.json
 
 masks.png channels: R nearness from the Z pass (1 near, 0 sky), G sky, B foliage that sways, A river
 Run: ~/.hermes/cache/scratch/mfluxenv/bin/python prepare_renders.py
@@ -16,7 +16,14 @@ WEB_FOLDER = PROJECT_FOLDER / "web"
 WEB_WIDTH_PIXELS = 1920
 NEAREST_METERS, FARTHEST_METERS = 25.0, 6000.0
 GRASS_PASS, TREE_PASS, SHRUB_PASS, RIVER_PASS = 3, 4, 5, 6
-PLATE_STATES = {"day": "final_day.png", "dusk": "final_dusk.png", "night": "final_night_open.png"}
+TIMELAPSE_FOLDER = RENDER_FOLDER / "timelapse"
+FRAME_QUALITY = 80
+
+
+def to_eight_bit(plate):
+    if plate.mode not in ("RGB", "RGBA"):
+        plate = Image.fromarray((numpy.asarray(plate).astype(numpy.float32) / 257).astype(numpy.uint8))
+    return plate.convert("RGB")
 
 
 def read_data_pass():
@@ -33,15 +40,23 @@ def resize_float(values, size, resample=Image.BILINEAR):
 
 def main():
     WEB_FOLDER.mkdir(exist_ok=True)
-    first_plate = Image.open(RENDER_FOLDER / PLATE_STATES["day"])
+    frame_paths = sorted(TIMELAPSE_FOLDER.glob("frame_*.png"))
+    first_plate = Image.open(frame_paths[0])
     web_height_pixels = round(WEB_WIDTH_PIXELS * first_plate.height / first_plate.width)
     web_size = (WEB_WIDTH_PIXELS, web_height_pixels)
-    for state, file_name in PLATE_STATES.items():
-        plate = Image.open(RENDER_FOLDER / file_name)
-        if plate.mode not in ("RGB", "RGBA"):
-            plate = Image.fromarray((numpy.asarray(plate).astype(numpy.float32) / 257).astype(numpy.uint8))
-        plate = plate.convert("RGB").resize(web_size, Image.LANCZOS)
-        plate.save(WEB_FOLDER / f"{state}.jpg", quality=84, optimize=True, progressive=True)
+    frames_folder = WEB_FOLDER / "frames"
+    frames_folder.mkdir(exist_ok=True)
+    for old_file in list(frames_folder.glob("*.webp")) + [WEB_FOLDER / name for name in ("day.jpg", "dusk.jpg", "night.jpg")]:
+        old_file.unlink(missing_ok=True)
+    total_bytes = 0
+    for frame_path in frame_paths:
+        plate = to_eight_bit(Image.open(frame_path)).resize(web_size, Image.LANCZOS)
+        output = frames_folder / (frame_path.stem + ".webp")
+        plate.save(output, quality=FRAME_QUALITY, method=6)
+        total_bytes += output.stat().st_size
+        if frame_path == frame_paths[0]:
+            plate.save(WEB_FOLDER / "poster.jpg", quality=80, optimize=True, progressive=True)
+    print(f"{len(frame_paths)} frames, {total_bytes / 1e6:.1f} MB")
 
     depth_meters, material_index, alpha = read_data_pass()
     sky = alpha < 0.5
@@ -73,6 +88,7 @@ def main():
         "domeTop": to_plate(scene["domeTop"])[:2],
         "torches": [to_plate(point) for point in scene["torches"]],
         "doorLamp": to_plate(scene["doorLamp"]),
+        "frameCount": len(frame_paths),
     }
     (WEB_FOLDER / "scene.json").write_text(json.dumps(web_scene, indent=1))
     print(json.dumps(web_scene))

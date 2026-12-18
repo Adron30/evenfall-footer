@@ -186,7 +186,8 @@ void main() {
 const FRAGMENT_SHADER = `
 precision highp float;
 varying vec2 screenPosition;
-uniform sampler2D dayPlate, duskPlate, nightPlate, masks;
+uniform sampler2D frameBefore, frameAfter, masks;
+uniform float frameBlend, starAmount;
 uniform vec2 platePixels;
 uniform float plateScale;
 uniform vec2 plateOffset;
@@ -217,23 +218,20 @@ void main() {
   plate.x += foliage * sway * gust * 1.3;
 
   vec2 uv = clamp(plate / platePixels, vec2(.0005), vec2(.9995));
-  vec3 day = texture2D(dayPlate, uv).rgb;
-  vec3 dusk = texture2D(duskPlate, uv).rgb;
-  vec3 night = texture2D(nightPlate, uv).rgb;
+  // time-lapse: dos fotogramas renderizados vecinos, mezclados solo en la fracción que hay entre ellos
+  vec3 color = mix(texture2D(frameBefore, uv).rgb, texture2D(frameAfter, uv).rgb, frameBlend);
 
   // estrellas que titilan: lo que sobresale de sus vecinas en el cielo de noche
-  vec2 texel = 1. / platePixels;
-  vec3 neighbours = (texture2D(nightPlate, uv + vec2(2, 0) * texel).rgb + texture2D(nightPlate, uv - vec2(2, 0) * texel).rgb +
-                     texture2D(nightPlate, uv + vec2(0, 2) * texel).rgb + texture2D(nightPlate, uv - vec2(0, 2) * texel).rgb) * .25;
-  float twinkle = noise(plate * .06 + seconds * 1.4) * 1.2 - .4;
-  night += max(night - neighbours, 0.) * twinkle * sky;
+  if (starAmount > 0.) {
+    vec2 texel = 1. / platePixels;
+    vec3 neighbours = (texture2D(frameAfter, uv + vec2(2, 0) * texel).rgb + texture2D(frameAfter, uv - vec2(2, 0) * texel).rgb +
+                       texture2D(frameAfter, uv + vec2(0, 2) * texel).rgb + texture2D(frameAfter, uv - vec2(0, 2) * texel).rgb) * .25;
+    float twinkle = noise(plate * .06 + seconds * 1.4) * 1.2 - .4;
+    color += max(texture2D(frameAfter, uv).rgb - neighbours, 0.) * twinkle * sky * starAmount;
+  }
 
   // brillos que corren por el río
   float ripples = pow(noise(plate * vec2(.08, .5) + vec2(seconds * .6, seconds * .12)), 7.) * river;
-
-  // día → atardecer → noche; el cielo cambia un poco antes que el suelo, como en un anochecer real
-  float skyTime = clamp(timeOfDay + sky * .12, 0., 2.);
-  vec3 color = skyTime < 1. ? mix(day, dusk, smoothstep(0., 1., skyTime)) : mix(dusk, night, smoothstep(0., 1., skyTime - 1.));
   color += ripples * mix(vec3(.5, .55, .6), vec3(.25, .3, .45), clamp(timeOfDay - 1., 0., 1.));
   gl_FragColor = vec4(color, 1.);
 }`;
@@ -251,8 +249,7 @@ function compileProgram() {
   return program;
 }
 
-function uploadTexture(image, unit, withAlpha) {
-  const texture = gl.createTexture();
+function uploadTexture(image, unit, withAlpha, texture = gl.createTexture()) {
   const format = withAlpha ? gl.RGBA : gl.RGB;
   gl.activeTexture(gl.TEXTURE0 + unit);
   gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -263,6 +260,68 @@ function uploadTexture(image, unit, withAlpha) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return texture;
+}
+
+// ---------------------------------------------------------------- fotogramas: se descargan en orden grueso → fino (0, último, mitad, cuartos…)
+// así en un par de segundos ya hay un fotograma cada pocos, y el scroll nunca espera: usa el cargado más cercano
+const frameCount = SCENE.frameCount;
+const frameImages = new Array(frameCount).fill(null);
+function coarseToFineOrder(count) {
+  const order = [0, count - 1], seen = new Set(order);
+  for (let step = count - 1; step >= 1; step = Math.floor(step / 2)) {
+    for (let index = 0; index < count; index += step) if (!seen.has(index)) { seen.add(index); order.push(index); }
+    if (step === 1) break;
+  }
+  return order;
+}
+async function loadFrames() {
+  const queue = coarseToFineOrder(frameCount);
+  const parallelDownloads = 4;
+  await Promise.all(Array.from({ length: parallelDownloads }, async () => {
+    while (queue.length) {
+      const index = queue.shift();
+      try {
+        const image = await loadImage(`web/frames/frame_${String(index).padStart(3, '0')}.webp`);
+        await image.decode?.();
+        frameImages[index] = image;
+      } catch (error) { console.warn('frame', index, error); }
+    }
+  }));
+}
+function nearestLoaded(index, direction) {
+  for (let distance = 0; distance < frameCount; distance++) {
+    const candidate = index + distance * direction;
+    if (candidate >= 0 && candidate < frameCount && frameImages[candidate]) return candidate;
+    const other = index - distance * direction;
+    if (other >= 0 && other < frameCount && frameImages[other]) return other;
+  }
+  return -1;
+}
+// dos texturas (unidades 0 y 1) guardan los dos fotogramas que se están mezclando; solo se sube el que falta
+const frameSlots = [{ texture: null, frame: -2 }, { texture: null, frame: -2 }];
+function frameUnit(frame, keepFrame) {
+  let slotIndex = frameSlots.findIndex(slot => slot.frame === frame);
+  if (slotIndex < 0) {
+    slotIndex = frameSlots[0].frame === keepFrame ? 1 : 0;
+    frameSlots[slotIndex].texture = uploadTexture(frame < 0 ? posterImage : frameImages[frame], slotIndex, false, frameSlots[slotIndex].texture || undefined);
+    frameSlots[slotIndex].frame = frame;
+  }
+  return slotIndex;
+}
+let posterImage = null;
+function bindFrames(timeOfDay) {
+  const position = clamp(timeOfDay / 2) * (frameCount - 1);
+  let before = nearestLoaded(Math.floor(position), -1), after = nearestLoaded(Math.ceil(position), 1);
+  if (before < 0 && after < 0) { before = after = -1; }
+  else if (before < 0) before = after; else if (after < 0) after = before;
+  if (before > after) [before, after] = [after, before];
+  const blend = after === before ? 0 : clamp((position - before) / (after - before));
+  const unitBefore = frameUnit(before, after);
+  const unitAfter = frameUnit(after, before);
+  gl.uniform1i(uniforms.frameBefore, unitBefore);
+  gl.uniform1i(uniforms.frameAfter, unitAfter);
+  gl.uniform1f(uniforms.frameBlend, blend);
 }
 
 // ---------------------------------------------------------------- encuadre: el render cubre la pantalla, el observatorio a la derecha
@@ -284,7 +343,7 @@ function plateToScreen(plateX, plateY, nearness, parallax) {
 
 // ---------------------------------------------------------------- vida encima: parpadeo de antorchas, pájaros, estrella fugaz
 function paintTorchFlicker(seconds, timeOfDay, parallax) {
-  const glow = smoothstep(1.45, 2, timeOfDay);
+  const glow = smoothstep(1.15, 1.6, timeOfDay);
   if (glow < .01) return;
   life.globalCompositeOperation = 'lighter';
   SCENE.torches.forEach(([plateX, plateY, nearness], index) => {
@@ -372,8 +431,8 @@ function scrollProgress() {
 }
 function targetTime() {
   if (forcedTime !== null) return clamp(forcedTime, 0, 2);
-  // primer tercio de día, atardecer a media página, noche al llegar al footer
-  return 2 * smoothstep(.08, .92, scrollProgress());
+  // el scroll es la línea de tiempo del time-lapse: arriba de día, a media página el ocaso, abajo la noche
+  return 2 * clamp((scrollProgress() - .04) / .9);
 }
 
 function resize() {
@@ -393,6 +452,8 @@ function paintScene(seconds) {
   gl.uniform2f(uniforms.plateOffset, placement.offsetX, placement.offsetY);
   gl.uniform2f(uniforms.parallaxPixels, parallax[0], parallax[1]);
   gl.uniform1f(uniforms.timeOfDay, timeOfDay);
+  gl.uniform1f(uniforms.starAmount, smoothstep(1.6, 2, timeOfDay));
+  bindFrames(timeOfDay);
   gl.uniform1f(uniforms.seconds, reduceMotion ? 0 : seconds);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
@@ -405,7 +466,8 @@ function paintScene(seconds) {
 }
 
 function stepSmoothing() {
-  displayedTime += (targetTime() - displayedTime) * (reduceMotion ? 1 : .07);
+  // un poco de inercia, como un vídeo que se arrastra: rápido para seguir el dedo, suave para no saltar
+  displayedTime += (targetTime() - displayedTime) * (reduceMotion ? 1 : .16);
   pointerSmoothed = pointerSmoothed.map((value, index) => value + (pointerTarget[index] - value) * .04);
 }
 function frame(now) {
@@ -423,8 +485,8 @@ window.renderAt = (seconds, timeOfDay, pointer) => {
 };
 
 async function start() {
-  const names = ['day', 'dusk', 'night', 'masks'];
-  const images = await Promise.all(names.map(name => loadImage(ASSETS[name])));
+  const [poster, maskImage] = await Promise.all([loadImage(ASSETS.poster), loadImage(ASSETS.masks)]);
+  posterImage = poster;
   program = compileProgram();
   gl.useProgram(program);
   const buffer = gl.createBuffer();
@@ -434,9 +496,10 @@ async function start() {
   gl.enableVertexAttribArray(cornerLocation);
   gl.vertexAttribPointer(cornerLocation, 2, gl.FLOAT, false, 0, 0);
   uniforms = Object.fromEntries(['viewportPixels', 'platePixels', 'plateScale', 'plateOffset', 'parallaxPixels', 'timeOfDay', 'seconds',
-    'dayPlate', 'duskPlate', 'nightPlate', 'masks'].map(name => [name, gl.getUniformLocation(program, name)]));
-  images.forEach((image, unit) => uploadTexture(image, unit, names[unit] === 'masks'));
-  ['dayPlate', 'duskPlate', 'nightPlate', 'masks'].forEach((name, unit) => gl.uniform1i(uniforms[name], unit));
+    'frameBefore', 'frameAfter', 'frameBlend', 'starAmount', 'masks'].map(name => [name, gl.getUniformLocation(program, name)]));
+  uploadTexture(maskImage, 2, true);
+  gl.uniform1i(uniforms.masks, 2);
+  window.framesReady = loadFrames().then(() => frameImages.filter(Boolean).length);
   gl.uniform2f(uniforms.platePixels, SCENE.plateWidth, SCENE.plateHeight);
 
   resize();

@@ -9,6 +9,7 @@ import math
 import pathlib
 import sys
 import time
+time_module = time
 
 import bmesh
 import bpy
@@ -75,6 +76,7 @@ STATE_SETTINGS["dusk"].update(hdri="qwantani_sunset_puresky", sun_elevation=6.0,
 STATE_SETTINGS["night"].update(sun_strength=0.08, exposure=0.3, haze_color=(0.02, 0.03, 0.065), haze_amount=0.35, sky_tint=(0.32, 0.5, 1.0), sky_strength=0.035)
 STATE_SETTINGS["night_open"] = dict(STATE_SETTINGS["night"], dome_open=True)
 STATE_SETTINGS["data"] = dict(STATE_SETTINGS["day"])
+STATE_SETTINGS["timelapse"] = dict(STATE_SETTINGS["day"], dome_open=True, shutter=True, window_glow=1.0, torches=True)
 STATE_SETTINGS["clay"] = dict(STATE_SETTINGS["day"])
 
 
@@ -87,6 +89,8 @@ def parse_arguments():
     parser.add_argument("--output", default="")
     parser.add_argument("--border", default="", help="min_x,min_y,max_x,max_y in 0-1 from the top left")
     parser.add_argument("--sky", default="", help="override the HDRI name")
+    parser.add_argument("--frames", type=int, default=60, help="time-lapse frame count, day (time 0) to night (time 2)")
+    parser.add_argument("--only", default="", help="comma separated frame numbers to render (time-lapse)")
     parser.add_argument("--sun-rotation", type=float, default=None)
     arguments_after_separator = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     return parser.parse_args(arguments_after_separator)
@@ -668,7 +672,9 @@ def build_observatory(collection):
     mesh = dome.data
     dome_mesh = bmesh.new()
     dome_mesh.from_mesh(mesh)
+    dome_mesh.faces.index_update()
     doomed = []
+    slit_faces = []
     for face in dome_mesh.faces:
         center = face.calc_center_median()
         if center.z < -0.02:
@@ -679,6 +685,29 @@ def build_observatory(collection):
         in_slit = abs(across) < slit_half_width and toward < 1.2 and center.z > dome_radius * 0.22
         if in_slit and STATE["dome_open"]:
             doomed.append(face)
+            slit_faces.append(face)
+    if STATE.get("shutter"):
+        shutter_mesh = bmesh.new()
+        shutter_mesh.from_mesh(mesh)
+        shutter_mesh.faces.ensure_lookup_table()
+        slit_indices = {face.index for face in slit_faces}
+        bmesh.ops.delete(shutter_mesh, geom=[face for face in shutter_mesh.faces if face.index not in slit_indices], context="FACES")
+        shutter_data = bpy.data.meshes.new("dome_shutter")
+        shutter_mesh.to_mesh(shutter_data)
+        shutter_mesh.free()
+        shutter_data.transform(Matrix.Scale(1.012, 4))
+        shutter_data.polygons.foreach_set("use_smooth", numpy.ones(len(shutter_data.polygons), dtype=bool))
+        shutter = bpy.data.objects.new("dome_shutter", shutter_data)
+        collection.objects.link(shutter)
+        shutter.location = (*drum_center, dome_base_z)
+        shutter.rotation_mode = "AXIS_ANGLE"
+        shutter.rotation_axis_angle = (0.0, math.cos(slit_direction), math.sin(slit_direction), 0.0)
+        shutter_data.materials.append(dome_paint)
+        shutter_data.materials.append(interior)
+        shutter_thickness = shutter.modifiers.new("thickness", "SOLIDIFY")
+        shutter_thickness.thickness = 0.14
+        shutter_thickness.material_offset = 1
+        shutter.parent = root
     bmesh.ops.delete(dome_mesh, geom=doomed, context="FACES")
     dome_mesh.to_mesh(mesh)
     dome_mesh.free()
@@ -1222,6 +1251,181 @@ def write_scene_json(scene, camera, observatory, torches, path_name):
     log(f"scene json: dome top {summary['domeTop']} door {summary['doorLamp']}")
 
 
+def interpolate(keys, time):
+    """Piecewise smooth interpolation through (time, value) keys; values may be numbers or tuples"""
+    if time <= keys[0][0]:
+        return keys[0][1]
+    for (time_a, value_a), (time_b, value_b) in zip(keys, keys[1:]):
+        if time <= time_b:
+            fraction = float(smoothstep(time_a, time_b, time))
+            if isinstance(value_a, tuple):
+                return tuple(a + (b - a) * fraction for a, b in zip(value_a, value_b))
+            return value_a + (value_b - value_a) * fraction
+    return keys[-1][1]
+
+
+def native_azimuth(hdri_name):
+    angle = math.pi - 2.0 * math.pi * HDRI_SUN[hdri_name][0]
+    return math.degrees(math.atan2(math.cos(angle), math.sin(angle)))
+
+
+def direction_from(azimuth_degrees, elevation_degrees):
+    azimuth, elevation = math.radians(azimuth_degrees), math.radians(elevation_degrees)
+    return Vector((math.sin(azimuth) * math.cos(elevation), math.cos(azimuth) * math.cos(elevation), math.sin(elevation)))
+
+
+# measured on the 2k files: irradiance and colour of each HDRI sun disc (removed from the sky by clamping, replaced by a lamp)
+SUN_DAY_IRRADIANCE, SUN_DAY_COLOR = 4.4, (0.99, 1.0, 0.91)
+SUN_LOW_IRRADIANCE, SUN_LOW_COLOR = 3.3, (1.0, 0.42, 0.1)
+SKY_CLAMP = 20.0
+NIGHT_SKY_LEVEL = 0.035
+
+
+class TimeLapse:
+    """Everything that changes between time 0 (day), 1 (sunset) and 2 (night with the dome open)"""
+
+    def __init__(self, scene):
+        self.scene = scene
+        world = bpy.data.worlds.new("timelapse")
+        scene.world = world
+        tree = world.node_tree
+        tree.nodes.clear()
+        output = tree.nodes.new("ShaderNodeOutputWorld")
+        background = tree.nodes.new("ShaderNodeBackground")
+        background.inputs["Strength"].default_value = 1.0
+        tree.links.new(background.outputs["Background"], output.inputs["Surface"])
+        coordinates = tree.nodes.new("ShaderNodeTexCoord").outputs["Generated"]
+        self.mappings = {}
+        self.weights = {}
+        total = None
+        for key, hdri_name in (("day", HDRI_STATES["day"]["hdri"]), ("sunset", "qwantani_sunset_puresky"), ("night", HDRI_STATES["night"]["hdri"])):
+            mapping = tree.nodes.new("ShaderNodeMapping")
+            if key == "sunset":
+                # tilts the sunset sky about a horizontal axis so its sun sinks below the horizon with the lamp
+                self.sunset_tilt = tree.nodes.new("ShaderNodeVectorRotate")
+                self.sunset_tilt.rotation_type = "AXIS_ANGLE"
+                tree.links.new(coordinates, self.sunset_tilt.inputs["Vector"])
+                tree.links.new(self.sunset_tilt.outputs["Vector"], mapping.inputs["Vector"])
+            else:
+                tree.links.new(coordinates, mapping.inputs["Vector"])
+            environment = tree.nodes.new("ShaderNodeTexEnvironment")
+            environment.image = bpy.data.images.load(str(max(HDRI_FOLDER.glob(hdri_name + "_*.hdr"), key=lambda path: path.stat().st_size)))
+            environment.interpolation = "Cubic"
+            tree.links.new(mapping.outputs["Vector"], environment.inputs["Vector"])
+            color = environment.outputs["Color"]
+            clamp = tree.nodes.new("ShaderNodeVectorMath")
+            clamp.operation = "MINIMUM"
+            tree.links.new(color, clamp.inputs[0])
+            clamp.inputs[1].default_value = (SKY_CLAMP, SKY_CLAMP, SKY_CLAMP)
+            color = clamp.outputs["Vector"]
+            if key == "sunset":
+                color = hue_saturation(tree, color, saturation=1.3)
+            if key == "night":
+                color = mix_color(tree, 1.0, color, (*HDRI_STATES["night"].get("sky_tint", (0.32, 0.5, 1.0)), 1.0))
+                color.node.blend_type = "MULTIPLY"
+            weight = tree.nodes.new("ShaderNodeVectorMath")
+            weight.operation = "SCALE"
+            tree.links.new(color, weight.inputs[0])
+            self.mappings[key] = (mapping, native_azimuth(hdri_name))
+            self.weights[key] = weight.inputs["Scale"]
+            if total is None:
+                total = weight.outputs["Vector"]
+            else:
+                adder = tree.nodes.new("ShaderNodeVectorMath")
+                adder.operation = "ADD"
+                tree.links.new(total, adder.inputs[0])
+                tree.links.new(weight.outputs["Vector"], adder.inputs[1])
+                total = adder.outputs["Vector"]
+        tree.links.new(total, background.inputs["Color"])
+        world.cycles.sampling_method = "MANUAL"
+        world.cycles.sample_map_resolution = 2048
+        world.mist_settings.start, world.mist_settings.depth, world.mist_settings.falloff = 60.0, 9000.0, "LINEAR"
+        sun_light = bpy.data.lights.new("sun", "SUN")
+        sun_light.angle = math.radians(0.6)
+        self.sun = bpy.data.objects.new("sun", sun_light)
+        scene.collection.objects.link(self.sun)
+        moon_light = bpy.data.lights.new("moon", "SUN")
+        moon_light.angle = math.radians(1.0)
+        moon_light.color = (0.62, 0.72, 1.0)
+        self.moon = bpy.data.objects.new("moon", moon_light)
+        scene.collection.objects.link(self.moon)
+        self.moon.rotation_euler = direction_from(52.0, 34.0).to_track_quat("Z", "Y").to_euler()
+
+    def sun_position(self, time):
+        azimuth = -72.0 + 46.0 * min(time, 1.0) + 6.0 * max(time - 1.0, 0.0)
+        elevation = 44.0 - 39.0 * min(time, 1.0) - 13.0 * min(max(time - 1.0, 0.0) / 0.6, 1.0)
+        return azimuth, elevation
+
+    def apply(self, time):
+        azimuth, elevation = self.sun_position(time)
+        drift = 8.0 * time
+        for key, (mapping, native) in self.mappings.items():
+            turn = (azimuth if key != "night" else 30.0 + drift) - native + (drift if key != "night" else 0.0)
+            mapping.inputs["Rotation"].default_value = (0.0, 0.0, math.radians(turn))
+        tilt_degrees = max(0.0, HDRI_SUN["qwantani_sunset_puresky"][1] - elevation)
+        self.sunset_tilt.inputs["Axis"].default_value = (math.cos(math.radians(azimuth)), -math.sin(math.radians(azimuth)), 0.0)
+        self.sunset_tilt.inputs["Angle"].default_value = math.radians(tilt_degrees)
+        toward_sunset = float(smoothstep(0.3, 1.0, time))
+        darkness = float(smoothstep(1.0, 1.75, time))
+        sky_level = NIGHT_SKY_LEVEL ** darkness
+        night_share = float(smoothstep(1.2, 1.8, time))
+        self.weights["day"].default_value = 1.0 - toward_sunset
+        self.weights["sunset"].default_value = toward_sunset * (1.0 - night_share) * sky_level
+        self.weights["night"].default_value = night_share * sky_level
+        low_sun = 1.0 - float(smoothstep(5.0, 35.0, elevation))
+        above_horizon = float(smoothstep(-2.5, 1.5, elevation))
+        self.sun.data.energy = (SUN_DAY_IRRADIANCE + (SUN_LOW_IRRADIANCE - SUN_DAY_IRRADIANCE) * low_sun) * above_horizon
+        self.sun.data.color = tuple(a + (b - a) * low_sun for a, b in zip(SUN_DAY_COLOR, SUN_LOW_COLOR))
+        self.sun.rotation_euler = direction_from(azimuth, elevation).to_track_quat("Z", "Y").to_euler()
+        self.sun.hide_render = above_horizon <= 0.0
+        self.moon.data.energy = 0.08 * float(smoothstep(1.3, 1.8, time))
+        self.scene.view_settings.exposure = interpolate([(0.0, 0.0), (1.0, -1.1), (1.35, -0.45), (2.0, 0.3)], time)
+        haze_color = interpolate([(0.0, (0.62, 0.72, 0.86)), (1.0, (0.75, 0.55, 0.45)), (2.0, (0.02, 0.03, 0.065))], time)
+        haze_amount = interpolate([(0.0, 0.2), (1.0, 0.18), (2.0, 0.35)], time)
+        tree = self.scene.compositing_node_group
+        haze_factor = next(node for node in tree.nodes if node.bl_idname == "ShaderNodeMapRange")
+        haze_factor.inputs["To Max"].default_value = haze_amount
+        hazed = next(node for node in tree.nodes if node.bl_idname == "ShaderNodeMix")
+        hazed.inputs[7].default_value = (*haze_color, 1.0)
+        window_glow = 5.0 * float(smoothstep(0.7, 1.05, time)) + 4.0 * float(smoothstep(1.1, 1.6, time))
+        principled_of(bpy.data.materials["window_glow"]).inputs["Emission Strength"].default_value = window_glow
+        bpy.data.lights["door_lamp"].energy = 60.0 * float(smoothstep(0.75, 1.05, time))
+        opening = float(smoothstep(1.62, 1.9, time))
+        shutter = bpy.data.objects["dome_shutter"]
+        shutter.rotation_axis_angle[0] = math.radians(-100.0) * opening
+        bpy.data.lights["dome_light"].energy = 900.0 * float(smoothstep(1.6, 1.85, time))
+        torch_lights = sorted((item for item in bpy.data.objects if item.name.startswith("torch_light")), key=lambda item: item.name)
+        lit_torches = 0
+        for index, lamp in enumerate(torch_lights):
+            lit = time >= 1.12 + 0.045 * index
+            lamp.data.energy = 55.0 if lit else 0.0
+            lit_torches += lit
+        flame_level = 40.0 * float(smoothstep(1.12, 1.45, time))
+        principled_of(bpy.data.materials["torch_flame"]).inputs["Emission Strength"].default_value = flame_level
+        return f"sun {azimuth:.0f}/{elevation:.1f} weights {self.weights['day'].default_value:.2f} {self.weights['sunset'].default_value:.3f} {self.weights['night'].default_value:.3f} exposure {self.scene.view_settings.exposure:.2f} torches {lit_torches} shutter {opening:.2f}"
+
+
+def render_timelapse(scene, output_folder):
+    timelapse = TimeLapse(scene)
+    build_compositor(scene, "timelapse")
+    scene.render.image_settings.file_format = "PNG"
+    scene.render.image_settings.color_depth = "16"
+    scene.render.image_settings.color_mode = "RGB"
+    output_folder = pathlib.Path(output_folder)
+    output_folder.mkdir(parents=True, exist_ok=True)
+    frame_numbers = [int(value) for value in ARGUMENTS.only.split(",")] if ARGUMENTS.only else range(ARGUMENTS.frames)
+    for frame_number in frame_numbers:
+        frame_path = output_folder / f"frame_{frame_number:03d}.png"
+        if frame_path.exists() and not ARGUMENTS.only:
+            continue
+        time = 2.0 * frame_number / (ARGUMENTS.frames - 1)
+        summary = timelapse.apply(time)
+        scene.render.filepath = str(frame_path)
+        started = time_module.time()
+        bpy.ops.render.render(write_still=True)
+        log(f"frame {frame_number:03d} time {time:.3f} {summary} in {time_module.time() - started:.0f}s")
+
+
 def main():
     scene = reset_scene()
     configure_render(scene)
@@ -1232,6 +1436,16 @@ def main():
     torches = build_torches(make_collection("torches"))
     if not ARGUMENTS.no_scatter:
         build_vegetation(near, far)
+    if ARGUMENTS.state == "timelapse":
+        camera = build_camera()
+        bpy.context.view_layer.update()
+        if ARGUMENTS.border:
+            min_x, min_y, max_x, max_y = (float(value) for value in ARGUMENTS.border.split(","))
+            scene.render.use_border, scene.render.use_crop_to_border = True, True
+            scene.render.border_min_x, scene.render.border_max_x = min_x, max_x
+            scene.render.border_min_y, scene.render.border_max_y = 1 - max_y, 1 - min_y
+        render_timelapse(scene, ARGUMENTS.output or str(RENDER_FOLDER / "timelapse"))
+        return
     sun_direction = build_world(ARGUMENTS.state if ARGUMENTS.state in ("day", "dusk", "night", "night_open") else "day")
     build_sun(sun_direction)
     camera = build_camera()
